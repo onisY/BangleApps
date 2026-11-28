@@ -102,7 +102,7 @@ function appHarness(enabled,iso,options={}){
     writeJSON:()=>{},getFree:()=>options.free??1000000,
     write:(name,data)=>{captures[name]=data;log.push({op:"write",name});},
     read:name=>{reads.push(name);return sources[name]?fs.readFileSync(path.join(__dirname,sources[name]),"utf8"):captures[name];}};
-  const g=new Proxy({getWidth:()=>176,getHeight:()=>176,stringWidth:s=>s.length*10,
+  const g=new Proxy({getWidth:()=>176,getHeight:()=>176,getPixel:x=>x===20?0xFFFF:0x001F,stringWidth:s=>s.length*10,
     asBMP:()=>{log.push({op:"asBMP"});return "BM-test";}}, {
     get:(o,k)=>k in o?o[k]:k==="transformVertices"?undefined:(...a)=>{
       if(k==="setColor")color=a[0];
@@ -136,6 +136,20 @@ function appHarness(enabled,iso,options={}){
     "Clock layers must visibly appear before rendering completes");
   return {perf:bangle.orbitPerf,timers,events,log,reads,captures,advance:ms=>now+=ms};
 }
+// A wear toggle restores the underlying colors, including a white history tip.
+const markerRuns=[];
+const tipClock=appHarness(false,"2026-11-28T14:10:00Z",{rest:{
+  sync(){},draw(g,map){map.setLiveTip(20,40,21,40,false);},
+  recordDraw(kind){markerRuns.push(kind);}
+}});
+const tipLog=tipClock.log.length;
+tipClock.events.orbitWear(true);tipClock.events.orbitWear(false);
+const markerOps=tipClock.log.slice(tipLog);
+assert.deepStrictEqual(markerRuns.slice(-2),["wear","wear"]);
+assert.strictEqual(markerOps.filter(x=>x.op==="setPixel").length,4);
+assert.deepStrictEqual(markerOps.filter(x=>x.op==="setPixel").slice(2).map(x=>x.args),
+  [[20,40,0xFFFF],[21,40,0x001F]]);
+assert(!markerOps.some(x=>["clear","drawLine","drawImage"].includes(x.op)));
 const brokenRest=appHarness(false,"2026-03-20T03:00:00Z",{rest:{
   sync(){throw new Error("test recorder failure");}
 }});
@@ -240,6 +254,28 @@ assert([...off.timers.values()][0].ms>30000);
 // Rest-bin integration without temperature evidence. Source tests are never installed on Bangle.
 const wearR=require("./rest.js"),wearS=wearR.constants.slotMs;
 const wearBase=Math.floor(Date.parse("2026-11-11T12:00:00Z")/wearS)*wearS;
+// A synchronous render can close the old bucket before the next accel callback.
+{
+  let now=wearBase,csv="";
+  const handlers={};
+  const watch={on:(k,fn)=>handlers[k]=fn,removeListener(){},isCharging:()=>false};
+  const storage={readJSON(){},writeJSON(){},list:()=>[],getFree:()=>1000000,
+    open:()=>({getLength:()=>csv.length,write:data=>csv+=data})};
+  const service=wearR.install(watch,storage,null,()=>now);
+  now+=wearS-3000;
+  handlers.accel({x:0,y:0,z:1});
+  const start=now+1000;
+  now+=3500;
+  service.sync(now);
+  service.recordDraw("scheduled",start,now);
+  now+=500;handlers.accel({x:0,y:0,z:1});
+  const lines=csv.trim().split("\n").map(line=>line.split(","));
+  const fields=lines[0],row=lines.find(r=>r[1]==="saved");
+  assert.strictEqual(row.length,fields.length);
+  for(const [field,value] of Object.entries({scheduled_full_count:1,max_draw_ms:2500,
+    draw_ms:2000,raw_gap_count:1,raw_gap_ms:3000,max_raw_gap_ms:4000,draw_gap_overlap_ms:2000}))
+    assert.strictEqual(+row[fields.indexOf(field)],value,field);
+}
 function wearHarness(spike,kind,accelGap) {
   let now=wearBase,charging=false,battery=68,next=0;
   const tasks=new Map(),listeners={},power=[];
@@ -331,8 +367,8 @@ assert(!wearMenus.at(-1)["Tenths"]);
 // The observer's independent day/night line must precede rest bars in both redraw paths.
 const clockSource=fs.readFileSync(path.join(__dirname,"app.js"),"utf8");
 const foregroundParts=[
-  clockSource.slice(clockSource.indexOf("function drawProgressively()"),clockSource.indexOf("function drawBase()")),
-  clockSource.slice(clockSource.indexOf("function drawBase()"),clockSource.indexOf("function clearTaps()"))
+  clockSource.slice(clockSource.indexOf("function drawProgressively()"),clockSource.indexOf("function drawBase(")),
+  clockSource.slice(clockSource.indexOf("function drawBase("),clockSource.indexOf("function clearTaps()"))
 ];
 for(const src of foregroundParts){
   const obs=src.indexOf("drawObserver(sol);"),rest=src.indexOf("drawRest(sol);");

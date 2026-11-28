@@ -609,26 +609,60 @@ function install(bangle,storage,events,clock,observe,hardware) {
     }catch(e){/* No usable temperature: retain the previous wear state. */}
   }
   var debugFile,debugDay,debugBytes,debugProfile,debugStatus="Ready",historyBlocked=false;
+  var stats=[],rawAt=-1,pendingRow;
+  function metrics(bucket){
+    var i=bucket%2,m=stats[i];
+    if(!m||m.bucket!==bucket)m=stats[i]={bucket:bucket,scheduled:0,wear:0,drawMs:0,maxDraw:0,
+      gaps:0,gapMs:0,maxGap:0,overlap:0,sinceRaw:0};
+    return m;
+  }
+  function partition(start,end,visit){
+    var last=Math.floor(end/SLOT_MS),first=Math.max(last-1,Math.floor(start/SLOT_MS));
+    for(var b=first;b<=last;b++){
+      var span=Math.min(end,(b+1)*SLOT_MS)-Math.max(start,b*SLOT_MS);
+      if(span>0)visit(metrics(b),span);
+    }
+  }
+  function recordDraw(kind,start,end){
+    if(!enabled||settings.restDebug===false||end<start)return;
+    var m=metrics(Math.floor(start/SLOT_MS));
+    if(kind==="scheduled")m.scheduled++;
+    if(kind==="wear")m.wear++;
+    m.maxDraw=Math.max(m.maxDraw,end-start);
+    partition(start,end,function(row,span){row.drawMs+=span;if(rawAt>=0)row.sinceRaw+=span;});
+  }
+  function receive(now){
+    if(rawAt>=0&&now-rawAt>MAX_GAP_MS){
+      partition(rawAt,now,function(m,span){
+        m.gaps++;m.gapMs+=span;m.maxGap=Math.max(m.maxGap,now-rawAt);m.overlap+=m.sinceRaw;
+      });
+    }
+    if(stats[0])stats[0].sinceRaw=0;
+    if(stats[1])stats[1].sinceRaw=0;
+    rawAt=now;
+    if(pendingRow){debugRow(pendingRow.event,pendingRow.entry);pendingRow=undefined;}
+  }
   function debugRow(event,d) {
     if(!settings||settings.restDebug===false||!storage.open)return;
     try{
       var ms=clock(),utc=new Date(ms).toISOString(),day=utc.slice(0,10);
-      var name="orbit-debug-"+day+".v2.csv";
+      var name="orbit-debug-"+day.replace(/-/g,"")+".v3.csv";
       if(!debugFile||day!==debugDay){
         var names=storage.list(/^orbit-debug-/, {sf:true}).filter(function(n){
-          return /^orbit-debug-[0-9]{4}-[0-9]{2}-[0-9]{2}(\.v2)?\.csv$/.test(n)&&n!==name;
-        }).sort();
+          return /^orbit-debug-(?:\d{8}\.v3\.csv|\d{4}-\d{2}-\d{2}(?:\.v2\.c(?:sv)?|\.csv))$/.test(n)&&n!==name;
+        }).sort(function(a,b){return a.replace(/-/g,"")<b.replace(/-/g,"")?-1:1;});
         while(names.length>2)storage.open(names.shift(),"r").erase();
         debugFile=storage.open(name,"a");debugBytes=debugFile.getLength();debugDay=day;
       }
       var w=d&&d.window||{},bin=d||{},code=bin.result;
-      var values=[utc,event,"0.122",d?new Date(d.bucket*SLOT_MS).toISOString():"",
+      var values=[utc,event,"0.123",d?new Date(d.bucket*SLOT_MS).toISOString():"",
         bin.coverageSec,bin.activityCoverageSec,bin.activity,bin.activity300,bin.peaks,
         w.noiseG,w.driftG,w.stationary,w.shortStill,w.temperature,w.tempAt,w.tempRate,w.delta,
         w.hrSeconds,w.goodSeconds,bin.confidence,bin.wearSeconds,w.state,w.reason,
         code,code<=100?stageFor(code):"",bin.reason,lastStatus+(lastOptical?" / "+lastOptical:"")];
-      var line=values.join(",")+","+debugProfile+","+[w.seconds,w.shortSeconds,bin.pausedSec].join(",")+"\n";
-      if(!debugBytes)line="utc,event,version,bin_start_utc,coverage_s,activity_coverage_s,peak_sum_g,scaled_sum_g,peaks,noise_rms_g,pose_rms_g,still60,still10,case_c,temp_ms,rate_c_min,delta_c,hr_s,good_hr_s,max_conf_pct,off_s,window_state,window_reason,result_code,rest_level,result_reason,last_probe,peak_gate_g,T1,T2,T3,T4,T5,noise_limit_g,pose_limit_g,temp_limit_c,confidence_limit_pct,absent_ratio,probe_s,eco,wear_enabled,hold,valid_s60,valid_s10,paused_s\n"+line;
+      var m=d&&stats[d.bucket%2];if(!m||m.bucket!==d.bucket)m={};
+      var line=values.join(",")+","+debugProfile+","+[w.seconds,w.shortSeconds,bin.pausedSec,m.scheduled,m.wear,m.drawMs,m.maxDraw,m.gaps,m.gapMs,m.maxGap,m.overlap].join(",")+"\n";
+      if(!debugBytes)line="utc,event,version,bin_start_utc,coverage_s,activity_coverage_s,peak_sum_g,scaled_sum_g,peaks,noise_rms_g,pose_rms_g,still60,still10,case_c,temp_ms,rate_c_min,delta_c,hr_s,good_hr_s,max_conf_pct,off_s,window_state,window_reason,result_code,rest_level,result_reason,last_probe,peak_gate_g,T1,T2,T3,T4,T5,noise_limit_g,pose_limit_g,temp_limit_c,confidence_limit_pct,absent_ratio,probe_s,eco,wear_enabled,hold,valid_s60,valid_s10,paused_s,scheduled_full_count,wear_patch_count,draw_ms,max_draw_ms,raw_gap_count,raw_gap_ms,max_raw_gap_ms,draw_gap_overlap_ms\n"+line;
       if(debugBytes+line.length>131072){debugStatus="Daily limit";return;}
       if(storage.getFree()<69632){debugStatus="Low storage";return;}
       debugFile.write(line);debugBytes+=line.length;debugStatus="Recording";
@@ -650,7 +684,10 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var event=historyBlocked?"history_protected":"saved";
     if(!historyBlocked)try{if(storage.writeJSON("orbit.rest.json",engine.snapshot())===false)event="history_write_failed";}
     catch(e){event="history_write_failed";}
-    if(entry||event!=="saved")debugRow(event,entry);
+    if(entry&&settings.restDebug!==false&&rawAt<(entry.bucket+1)*SLOT_MS){
+      if(pendingRow)debugRow(pendingRow.event,pendingRow.entry);
+      pendingRow={event:event,entry:entry};
+    }else if(entry||event!=="saved")debugRow(event,entry);
   }
   function battery(){try{return batteryPercent(events&&events.getBattery?events.getBattery():chargePercent);}catch(e){return 0;}}
   function isCharging(){try{return !!bangle.isCharging();}catch(e){return false;}}
@@ -739,6 +776,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
       nextProbeAt=nextSample=nextControl=nextBattery=0;
     }
     lastEventTime=now;
+    if(settings.restDebug!==false)receive(now);
     if(settings.restEco){
       if(now<nextSample)return;
       nextSample=nextSample&&now-nextSample<=200?nextSample+200:now+200;
@@ -813,7 +851,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
       onCharging(isCharging());
     }else engine=undefined;
   }
-  var api={configure:configure,save:persist,isEnabled:function(){return enabled;},
+  var api={recordDraw:recordDraw,configure:configure,save:persist,isEnabled:function(){return enabled;},
     draw:function(g,map){draw(g,engine,map);},getEngine:function(){return engine;},
     isProbing:function(){return !!probe;},sync:function(ms){if(engine)engine.sync(ms);},
     getDiagnostics:function(){
@@ -824,6 +862,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
     }};
   bangle.orbitRest=api;
   if(events)events.on("kill",function(){
+    if(pendingRow){debugRow(pendingRow.event,pendingRow.entry);pendingRow=undefined;}
     generation++;stopProbe();stopCharge();persist();enabled=false;
     bangle.removeListener("accel",onAccel);bangle.removeListener("HRM",onHRM);bangle.removeListener("charging",onCharging);
   });
@@ -870,16 +909,19 @@ function draw(graphics,engine,map){
     var x2=Math.round(map.cx+r*ca),y2=Math.round(map.cy+r*sa);
     if(mode>=4){graphics.setColor(color);graphics.drawLine(x1,y1,x2,y2);}
   }
-  function drawWearMarker(cc,ss){
+  function drawWearMarker(cc,ss,liveVisible){
     var outer=r+height;
     var x=Math.round(map.cx+outer*cc),y=Math.round(map.cy+outer*ss);
     if(mode<4)return;
+    var x2=x,y2=y;
+    if(Math.abs(cc)>=Math.abs(ss))y2+=cc>=0?1:-1;else x2+=ss>=0?-1:1;
+    if(liveVisible!==undefined&&map.setLiveTip){map.setLiveTip(x,y,x2,y2,liveVisible);return;}
+    if(liveVisible===false)return;
     graphics.setColor(0xFFFF);
     var put=map.queueTip||function(px,py){graphics.setPixel(px,py);};
     put(x,y);
     // Place the adjacent pixel along the orbit, keeping the marker at the tip.
-    if(Math.abs(cc)>=Math.abs(ss))put(x,y+(cc>=0?1:-1));
-    else put(x+(ss>=0?-1:1),y);
+    put(x2,y2);
   }
   function drawCharging(cc,ss,pct){
     var outer=r+height*pct/100;
@@ -927,9 +969,10 @@ function draw(graphics,engine,map){
       drawCharging(Math.cos(a),Math.sin(a),live.chargePercent);
     }
   }
-  if(live&&!live.charging&&live.wear&&live.wear.state==="off_candidate"&&
-     live.bucket===Math.floor(now/SLOT_MS)&&mode>=2){
-    bars++;drawWearMarker(Math.cos(map.currentAngleRad),Math.sin(map.currentAngleRad));
+  if(live&&!live.charging&&mode>=2){
+    var visible=!!(live.wear&&live.wear.state==="off_candidate"&&live.bucket===Math.floor(now/SLOT_MS));
+    if(visible)bars++;
+    drawWearMarker(Math.cos(map.currentAngleRad),Math.sin(map.currentAngleRad),visible);
   }
   if(perf)perf.bars=bars;
 }

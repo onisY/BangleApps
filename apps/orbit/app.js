@@ -1,4 +1,4 @@
-/* tenkyu 0.122 (orbit storage) */
+/* tenkyu 0.123 (orbit storage) */
 (function(){
   var W=g.getWidth(),H=g.getHeight();
   var Storage=require("Storage"),CFGFILE="orbit.json";
@@ -948,10 +948,31 @@
     },Math.max(1,d.getTime()-Date.now()+25));
   }
   function queueTip(x,y){if(x>=0&&x<W&&y>=0&&y<H&&tipCount<tipPixels.length)tipPixels[tipCount++]=(y<<8)|x;}
+  var liveTip,liveVisible=false,tipBackground;
+  function restoreLiveTip(){
+    if(tipBackground){
+      g.setPixel(liveTip[0],liveTip[1],tipBackground[0]);
+      g.setPixel(liveTip[2],liveTip[3],tipBackground[1]);
+      tipBackground=undefined;
+    }
+  }
+  function paintLiveTip(){
+    if(!liveVisible||!liveTip||tipBackground)return;
+    tipBackground=[g.getPixel(liveTip[0],liveTip[1]),g.getPixel(liveTip[2],liveTip[3])];
+    g.setColor(WHITE);
+    g.setPixel(liveTip[0],liveTip[1]);g.setPixel(liveTip[2],liveTip[3]);
+  }
+  function setLiveTip(x,y,x2,y2,visible){
+    liveTip=[x,y,x2,y2];liveVisible=visible;
+  }
+  function recordDraw(kind,start){
+    if(restService&&restService.recordDraw)restService.recordDraw(kind,start,Date.now());
+  }
   function paintTips(){
-    if(!tipCount)return;
+
     g.setColor(WHITE);
     for(var i=0;i<tipCount;i++)g.setPixel(tipPixels[i]&255,tipPixels[i]>>8);
+    paintLiveTip();
   }
 
   // Convert the day's sunrise and sunset to absolute five-minute
@@ -985,7 +1006,8 @@
     var now=Date.now();
     try{restService.sync(now);}catch(e){restRetry=true;perf.restSyncError=String(e);}
     tipCount=0;
-    var args={queueTip:queueTip,nowMs:now,radiusPx:MOONORBIT,
+    liveTip=tipBackground=undefined;
+    var args={setLiveTip:setLiveTip,queueTip:queueTip,nowMs:now,radiusPx:MOONORBIT,
       maxHeightPx:REST_MAX_HEIGHT,cx:EARTHX,cy:EARTHY,south:VIEW_SOUTH,
       currentAngleRad:SUNANG+(VIEW_SOUTH?sol.ha:-sol.ha),
       dayBuckets:prepareRestDayBuckets(now),perf:perf.restParts};
@@ -1032,7 +1054,7 @@
   // Periodic five-minute refreshes still use the single-flip drawBase().
   function drawProgressively(){
     if(killed||mode!=="tenkyu")return;
-    cancelProgressive();busy=true;
+    cancelProgressive();busy=true;liveTip=tipBackground=undefined;
     var ticket=renderGeneration,step=0,sol,moon;
     var perfStart=Date.now(),stageStart;
     TIMEBOX=undefined;
@@ -1044,6 +1066,7 @@
     g.setColor(CYAN).drawCircle(EARTHX,EARTHY,EARTHR);
     paintHeader();
     try{g.flip();}catch(e){}
+    recordDraw("opening",perfStart);
     function nextLayer(){
       renderTimer=undefined;
       if(killed||mode!=="tenkyu"||ticket!==renderGeneration)return;
@@ -1078,6 +1101,7 @@
         }
         try{if(step===2)paintTips();g.flip();if(step===2)saveFrame(false);}catch(e){}
         perf.staged["stage"+step]=Date.now()-stageStart;
+        recordDraw("opening",stageStart);
         step++;
         if(step<3)renderTimer=setTimeout(nextLayer,12);
         else{
@@ -1121,11 +1145,13 @@
     return ok;
   }
 
-  function drawBase(){
+  function drawBase(kind){
+    var start=Date.now();
+    liveTip=tipBackground=undefined;
     cancelProgressive();
     busy=true;
     try{drawFullFrame();}catch(e){recoverFrame(e);}
-    busy=false;
+    busy=false;recordDraw(kind||"other",start);
   }
   function drawFullFrame(){
     var perfStart=Date.now();
@@ -1406,12 +1432,15 @@
           /* Rebuild Earth when shadow moves/disappears: no accumulated black trail.
              Far from eclipse, keep the original five-minute base refresh. */
           if(restRetry||wasActive||eclipseActive||Math.floor(Date.now()/300000)!==lastBaseBucket||
-             (safeSolar().el>=0)!==lastObserverDay)drawBase();
+             (safeSolar().el>=0)!==lastObserverDay)drawBase("scheduled");
           else if(REST_ENABLED&&Bangle.isCharging&&Bangle.isCharging()){
-            if(!drawChargeOnly())drawBase();
+            var chargeStart=Date.now();
+            if(drawChargeOnly())recordDraw("other",chargeStart);else drawBase("scheduled");
           }else if(Math.floor(Date.now()/60000)!==lastClockMinute){
             lastClockMinute=Math.floor(Date.now()/60000);
-            drawTimeOnly();paintTips();try{g.flip();}catch(e){}
+            var timeStart=Date.now();
+            restoreLiveTip();drawTimeOnly();paintTips();try{g.flip();}catch(e){}
+            recordDraw("other",timeStart);
           }
         }catch(e){recoverFrame(e);}
         armMinute();
@@ -1421,6 +1450,12 @@
 
   // A new live two-pixel marker (or its removal) is visible before the next bin.
   var restRedrawTimer;
+  function onWearChange(visible){
+    if(killed||!REST_ENABLED||mode!=="tenkyu"||selectedDayOffset!==0||busy||!liveTip)return;
+    var start=Date.now();
+    restoreLiveTip();liveVisible=visible;
+    paintLiveTip();g.flip();recordDraw("wear",start);
+  }
   function onRestChange(){
     if(killed||mode!=="tenkyu"||selectedDayOffset!==0||restRedrawTimer!==undefined)return;
     function refresh(){
@@ -1448,7 +1483,7 @@
     try{Bangle.removeListener("faceUp",onFaceUp);}catch(e){}
     try{Bangle.removeListener("twist",onTwist);}catch(e){}
     try{Bangle.removeListener("lcdPower",onLCD);}catch(e){}
-    try{Bangle.removeListener("charging",onRestChange);Bangle.removeListener("orbitWear",onRestChange);}catch(e){}
+    try{Bangle.removeListener("charging",onRestChange);Bangle.removeListener("orbitWear",onWearChange);}catch(e){}
     try{E.removeListener("kill",cleanup);}catch(e){}
   }
 
@@ -1464,7 +1499,7 @@
   Bangle.on("twist",onTwist);
   Bangle.on("lcdPower",onLCD);
   Bangle.on("charging",onRestChange);
-  Bangle.on("orbitWear",onRestChange);
+  Bangle.on("orbitWear",onWearChange);
   E.on("kill",cleanup);
   try{Bangle.setLocked(false);}catch(e){}
   drawProgressively();
