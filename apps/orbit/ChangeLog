@@ -45,3 +45,4 @@ Pages rebuild after enabling Actions.
 0.121: Count observed unworn intervals in five-minute history at irregular accelerometer sampling rates.
 0.122: Capture the midnight frame and downward swipes; paint unworn tips over clock overlays.
 0.123: Patch live wear pixels and log draw time overlapping accelerometer delivery gaps.
+0.124: Recover rest bars from available diagnostic logs when stored history is unreadable, and resume persistence in a separate file.

@@ -2,7 +2,7 @@
   "id": "orbit",
   "name": "tenkyu",
   "shortName": "tenkyu",
-  "version": "0.123",
+  "version": "0.124",
   "author": "onisY",
   "description": "Sun-Earth-Moon clock with solar eclipses, motion, pulse and case-temperature wear detection, battery-level charging bars and HRM probe-retry diagnostics.",
   "icon": "app.png",
@@ -93,6 +93,9 @@
     },
     {
       "name": "orbit.events.json"
+    },
+    {
+      "name": "orbit.rest.recovered.json"
     },
     {
       "name": "orbit.rest.json"

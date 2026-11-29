@@ -655,7 +655,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
         debugFile=storage.open(name,"a");debugBytes=debugFile.getLength();debugDay=day;
       }
       var w=d&&d.window||{},bin=d||{},code=bin.result;
-      var values=[utc,event,"0.123",d?new Date(d.bucket*SLOT_MS).toISOString():"",
+      var values=[utc,event,"0.124",d?new Date(d.bucket*SLOT_MS).toISOString():"",
         bin.coverageSec,bin.activityCoverageSec,bin.activity,bin.activity300,bin.peaks,
         w.noiseG,w.driftG,w.stationary,w.shortStill,w.temperature,w.tempAt,w.tempRate,w.delta,
         w.hrSeconds,w.goodSeconds,bin.confidence,bin.wearSeconds,w.state,w.reason,
@@ -668,22 +668,58 @@ function install(bangle,storage,events,clock,observe,hardware) {
       debugFile.write(line);debugBytes+=line.length;debugStatus="Recording";
     }catch(e){debugFile=undefined;debugStatus="Write failed";}
   }
+  var recoveryFile="orbit.rest.recovered.json";
+  function restoreDebugBins(){
+    if(!storage.list||!storage.open)return;
+    var end=Math.floor(clock()/SLOT_MS)-1, first=end-COUNT+1, codes=new Uint8Array(COUNT);
+    codes.fill(NO_DATA);
+    var found=false;
+    var days=[new Date(first*SLOT_MS),new Date((end+1)*SLOT_MS)];
+    var names=storage.list(/^orbit-debug-/, {sf:true}).filter(function(name){
+      return days.some(function(d){
+        var day=d.toISOString().slice(0,10);
+        return name.indexOf("orbit-debug-"+day)===0||name.indexOf("orbit-debug-"+day.replace(/-/g,""))===0;
+      });
+    }).sort();
+    names.forEach(function(name){
+      var f=storage.open(name,"r"),line;
+      while((line=f.readLine())!==undefined){
+        var cols=line.split(",");
+        if(cols.length<26||!/^(saved|history_protected|history_write_failed)$/.test(cols[1])||
+           !cols[23]||!cols[3])continue;
+        var b=Date.parse(cols[3])/SLOT_MS,v=+cols[23];
+        if(b!==Math.floor(b)||b<first||b>end||v!==Math.floor(v)||v<0||(v>201&&v<253)||v>255)continue;
+        codes[b-first]=v;found=true;
+      }
+    });
+    if(found){
+      var levels="";
+      for(var i=0;i<COUNT;i++)levels+=("0"+codes[i].toString(16)).slice(-2);
+      return {v:5,end:end,levels:levels};
+    }
+  }
   function readHistory(){
     var name="orbit.rest.json";
-    function read(){try{return storage.readJSON(name,1);}catch(e){}}
-    function valid(h){return h&&h.v>=2&&h.v<=5&&isFinite(h.end)&&typeof h.levels==="string"&&h.levels.length===COUNT*2&&/^[0-9a-f]+$/i.test(h.levels);}
-    var h=read();
+    function read(file){try{return storage.readJSON(file,1);}catch(e){}}
+    function valid(h){return h&&h.v>=2&&h.v<=5&&isFinite(h.end)&&typeof h.levels==="string"&&h.levels.length===COUNT*2&&!/[^0-9a-f]/i.test(h.levels);}
+    var fallback=read(recoveryFile);
+    if(valid(fallback)){historyBlocked=true;return fallback;}
+    var h=read(name);
     if(valid(h)){historyBlocked=false;return h;}
     try{if(!historyBlocked&&h===undefined&&(!storage.read||storage.read(name,0,1)===undefined)){debugRow("history_new");return;}}catch(e){}
-    h=read();historyBlocked=!valid(h);
+    h=read(name);historyBlocked=!valid(h);
     debugRow(historyBlocked?"history_read_failed":"history_read_recovered");
     if(!historyBlocked)return h;
+    try{return restoreDebugBins();}catch(e){debugRow("history_replay_failed");}
   }
   function persist(entry){
     if(!engine)return;
-    var event=historyBlocked?"history_protected":"saved";
-    if(!historyBlocked)try{if(storage.writeJSON("orbit.rest.json",engine.snapshot())===false)event="history_write_failed";}
-    catch(e){event="history_write_failed";}
+    var event="saved";
+    try{
+      var h=engine.snapshot();
+      if(historyBlocked)delete h.diag;
+      if(storage.writeJSON(historyBlocked?recoveryFile:"orbit.rest.json",h)===false)event="history_write_failed";
+    }catch(e){event="history_write_failed";}
     if(entry&&settings.restDebug!==false&&rawAt<(entry.bucket+1)*SLOT_MS){
       if(pendingRow)debugRow(pendingRow.event,pendingRow.entry);
       pendingRow={event:event,entry:entry};
