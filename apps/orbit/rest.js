@@ -511,9 +511,11 @@ function create(options){
   function failedProbe(bucket){markProbe(bucket,HR_FAILED);}
   function level(bucket){return stamps[bucket%COUNT]===bucket?
     (levels[bucket%COUNT]>100?0:levels[bucket%COUNT]):0;}
-  function visit(ms,fn,onNonWear,onFailure,onCharging){
+  function visit(ms,fn,onNonWear,onFailure,onCharging,skipGroup){
     var end=Math.floor(ms/SLOT_MS)-1,b,v;
-    for(b=end-COUNT+1;b<=end;b++)if(b>=0&&stamps[b%COUNT]===b){
+    for(b=end-COUNT+1;b<=end;b++){
+      if(skipGroup&&(end-b+1)%12===0&&skipGroup(b)){b+=11;continue;}
+      if(b<0||stamps[b%COUNT]!==b)continue;
       v=levels[b%COUNT];
       if(v<=100)fn(b,v);
       else if(v===NOT_WORN&&onNonWear)onNonWear(b);
@@ -655,7 +657,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
         debugFile=storage.open(name,"a");debugBytes=debugFile.getLength();debugDay=day;
       }
       var w=d&&d.window||{},bin=d||{},code=bin.result;
-      var values=[utc,event,"0.124",d?new Date(d.bucket*SLOT_MS).toISOString():"",
+      var values=[utc,event,"0.125",d?new Date(d.bucket*SLOT_MS).toISOString():"",
         bin.coverageSec,bin.activityCoverageSec,bin.activity,bin.activity300,bin.peaks,
         w.noiseG,w.driftG,w.stationary,w.shortStill,w.temperature,w.tempAt,w.tempRate,w.delta,
         w.hrSeconds,w.goodSeconds,bin.confidence,bin.wearSeconds,w.state,w.reason,
@@ -995,7 +997,13 @@ function draw(graphics,engine,map){
       if(mode===1)return;
       pointAt(bucket);
       drawCharging(ca,sa,pct);
-    });
+    },map.clip?function(first){
+      // Bound the twelve radial segments by a disk around their middle.
+      var a=map.currentAngleRad-dir*(now-(first+6)*SLOT_MS)*scale;
+      var mid=r+height/2,x=map.cx+mid*Math.cos(a),y=map.cy+mid*Math.sin(a);
+      var extent=height/2+(r+height)*7*Math.abs(step)+3,c=map.clip;
+      return x+extent<c[0]||x-extent>c[2]||y+extent<c[1]||y-extent>c[3];
+    }:undefined);
   // Show the active charging window immediately, without waiting five minutes.
   var live=engine.getLive&&engine.getLive(now);
   if(live&&live.charging&&live.bucket===Math.floor(now/SLOT_MS)){

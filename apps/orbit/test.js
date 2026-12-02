@@ -98,7 +98,7 @@ function appHarness(enabled,iso,options={}){
   const timers=new Map(),events={},log=[],reads=[],captures=options.captures||{};
   const sources={"orbit.eclipse":"eclipse.js","orbit.ecldraw":"eclipse-render.js","orbit.ecldata":"eclipse-terms.js","orbit.eclsun":"eclipse-sun-terms.js"};
   const storage={readJSON:name=>name==="orbit.json"?{eclipseEnabled:enabled,locationSource:"manual",coordVersion:2,
-    manualLat:options.lat??25.3,manualLon:options.lon??-104.1}:name==="setting.json"?{timeout:0}:undefined,
+    skyMinutes:options.skyMinutes,manualLat:options.lat??25.3,manualLon:options.lon??-104.1}:name==="setting.json"?{timeout:0}:undefined,
     writeJSON:()=>{},getFree:()=>options.free??1000000,
     write:(name,data)=>{captures[name]=data;log.push({op:"write",name});},
     read:name=>{reads.push(name);return sources[name]?fs.readFileSync(path.join(__dirname,sources[name]),"utf8"):captures[name];}};
@@ -150,6 +150,19 @@ assert.strictEqual(markerOps.filter(x=>x.op==="setPixel").length,4);
 assert.deepStrictEqual(markerOps.filter(x=>x.op==="setPixel").slice(2).map(x=>x.args),
   [[20,40,0xFFFF],[21,40,0x001F]]);
 assert(!markerOps.some(x=>["clear","drawLine","drawImage"].includes(x.op)));
+for(const interval of [3,10,15]){
+  const clock=appHarness(false,"2026-11-28T12:00:00Z",{skyMinutes:interval,rest:{sync(){},draw(){}}});
+  for(let minute=1;minute<=interval;minute++){
+    const [id,t]=[...clock.timers].find(([,v])=>v.ms>=59000&&v.ms<=60025);
+    clock.timers.delete(id);clock.advance(60000);
+    const from=clock.log.length;t.f();
+    const ops=clock.log.slice(from);
+    assert(!ops.some(v=>v.op==="clear"),"Routine updates must preserve the frame");
+    const clip=ops.find(v=>v.op==="setClipRect");
+    assert.equal(!!clip,minute===interval||minute%5===0);
+    if(clip)assert.equal(clip.args[2]-clip.args[0]>40,minute===interval);
+  }
+}
 const brokenRest=appHarness(false,"2026-03-20T03:00:00Z",{rest:{
   sync(){throw new Error("test recorder failure");}
 }});

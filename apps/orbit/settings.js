@@ -2,7 +2,7 @@
 (function(back){
   var Storage=require("Storage");
   // Read-only version display: title is not a selectable button.
-  var VERSION="0.124";
+  var VERSION="0.125";
   var REST_THRESHOLDS=[0.001,0.003,0.009,0.027,0.081,0.243,0.729];
   var REST_ACTIVITY_DEFAULTS=[0.1,3,60,200,500];
   // Bangle.js 2 has a 3-bit colour screen (8 actual dial colours).
@@ -750,6 +750,8 @@
     var minOrbit=s.earthSize+s.moonSize+4;
     if(s.moonOrbit<minOrbit){s.moonOrbit=minOrbit;write(CFG,s);}
     E.showMenu({"":{title:"Bodies"},"< Back":main,
+      "Sky update":{value:Math.max(3,Math.min(15,(s.skyMinutes|0)||5)),min:3,max:15,step:1,
+        format:function(v){return v+" min";},onchange:function(v){s.skyMinutes=v;write(CFG,s);}},
       "View side":{value:s.viewSide,min:0,max:1,step:1,
         format:function(v){return v?"South":"North";},
         onchange:function(v){s.viewSide=v?1:0;write(CFG,s);}

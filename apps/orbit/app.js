@@ -1,4 +1,4 @@
-/* tenkyu 0.124 (orbit storage) */
+/* tenkyu 0.125 (orbit storage) */
 (function(){
   var W=g.getWidth(),H=g.getHeight();
   var Storage=require("Storage"),CFGFILE="orbit.json";
@@ -127,7 +127,8 @@
   var EARTH_MAP,EARTH_MASKS,EARTH_NORTH,EARTH_NORTH_MASKS;
   var EARTH_IMG_OPT={rotate:0,scale:1};
   var DATEPOS=cfg.datePos|0,TIMEPOS=cfg.timePos|0,DATESIZE=cfg.dateSize|0,TIMESIZE=cfg.timeSize|0;
-  var TIMEBOX,lastBaseBucket=-1;
+  var TIMEBOX,lastBaseBucket=-1,lastSkyBucket=-1,frameSolar,frameTime,patchRect;
+  var skyInterval=Math.max(3,Math.min(15,(cfg.skyMinutes|0)||5))*60000;
   var TIMESOURCE=cfg.timeSource===1?1:0;
   var HOURSIZE=cfg.orbitHourSize|0,HOURSTEP=cfg.orbitHourStep|0;
   var HOURENABLED=cfg.orbitHourEnabled;
@@ -697,12 +698,12 @@
     MOON_CACHE_NEAR=near;
   }
 
-  function drawMoon(){
+  function drawMoon(frozen){
     var nowMs=virtualNowMs();
     var bucket=Math.floor(nowMs/MOON_CACHE_MS);
 
     /* Cache lunar geometry for 30 minutes; motion stays sub-pixel at this scale. */
-    if(bucket!==MOON_CACHE_BUCKET || MOON_CACHE_DATA===undefined){
+    if(!frozen&&bucket!==MOON_CACHE_BUCKET || MOON_CACHE_DATA===undefined){
       rebuildMoonGeometry(nowMs);
       MOON_CACHE_BUCKET=bucket;
     }
@@ -723,7 +724,7 @@
     if(!HOURENABLED)return;
     /* A revolution is 24 hours. Anchor civil hours to the observer's
        zenith line, including the selected time source and DST. */
-    var p=displayParts(virtualNowMs());
+    var p=displayParts(frameTime);
     var hour=p.h+p.mi/60+p.s/3600,dir=VIEW_SOUTH?1:-1;
     var base=SUNANG+dir*(sol.ha-hour*Math.PI/12),radius=MOONORBIT+7;
     // Rotate one unit vector around the dial. For step=1 this replaces
@@ -741,6 +742,7 @@
 
   var lastObserverDay;
   function drawObserver(sol){
+    frameSolar=sol;
     var sunAng=Math.atan2(SUNY-EARTHY,SUNX-EARTHX);
     var rr=EARTHR*Math.cos(rad(TESTLAT));
     var a=sunAng+(VIEW_SOUTH?sol.ha:-sol.ha);
@@ -947,7 +949,7 @@
       armMidnight();
     },Math.max(1,d.getTime()-Date.now()+25));
   }
-  function queueTip(x,y){if(x>=0&&x<W&&y>=0&&y<H&&tipCount<tipPixels.length)tipPixels[tipCount++]=(y<<8)|x;}
+  function queueTip(x,y){if((!patchRect||x>=patchRect[0]&&x<=patchRect[2]&&y>=patchRect[1]&&y<=patchRect[3])&&x>=0&&x<W&&y>=0&&y<H&&tipCount<tipPixels.length)tipPixels[tipCount++]=(y<<8)|x;}
   var liveTip,liveVisible=false,tipBackground;
   function restoreLiveTip(){
     if(tipBackground){
@@ -1005,9 +1007,9 @@
   function drawRestHistory(sol){
     var now=Date.now();
     try{restService.sync(now);}catch(e){restRetry=true;perf.restSyncError=String(e);}
-    tipCount=0;
+    if(!patchRect)tipCount=0;
     liveTip=tipBackground=undefined;
-    var args={setLiveTip:setLiveTip,queueTip:queueTip,nowMs:now,radiusPx:MOONORBIT,
+    var args={clip:patchRect,setLiveTip:setLiveTip,queueTip:queueTip,nowMs:now,radiusPx:MOONORBIT,
       maxHeightPx:REST_MAX_HEIGHT,cx:EARTHX,cy:EARTHY,south:VIEW_SOUTH,
       currentAngleRad:SUNANG+(VIEW_SOUTH?sol.ha:-sol.ha),
       dayBuckets:prepareRestDayBuckets(now),perf:perf.restParts};
@@ -1060,6 +1062,7 @@
     TIMEBOX=undefined;
     lastClockMinute=Math.floor(Date.now()/60000);
     lastBaseBucket=Math.floor(Date.now()/300000);
+    frameTime=virtualNowMs();lastSkyBucket=Math.floor(Date.now()/skyInterval);
     g.reset().setBgColor(BLACK).setColor(BLACK).clear();
     drawSun();
     g.setColor(0x8410).drawCircle(EARTHX,EARTHY,MOONORBIT);
@@ -1163,6 +1166,7 @@
     eclipseActive=updateEclipse();
     lastClockMinute=Math.floor(Date.now()/60000);
     lastBaseBucket=Math.floor(Date.now()/300000);
+    frameTime=virtualNowMs();lastSkyBucket=Math.floor(Date.now()/skyInterval);
     g.reset().setBgColor(BLACK).setColor(BLACK).clear();
     drawSun();
     var sol=safeSolar();
@@ -1418,6 +1422,66 @@
     });
   }
 
+  // Restore a clipped region in the same layer order as the full frame.
+  function updateRegion(sky){
+    var now=Date.now(),bin=Math.floor(now/300000),start=now;
+    if(!frameSolar||!MOON_CACHE_DATA||busy||bin<lastBaseBucket||REST_ENABLED&&bin-lastBaseBucket>1){
+      drawBase("scheduled");return;
+    }
+    var sol=safeSolar(),dir=VIEW_SOUTH?1:-1,a=SUNANG+dir*sol.ha;
+    var radius=MOONORBIT+REST_MAX_HEIGHT/2;
+    var x=EARTHX+radius*Math.cos(a),y=EARTHY+radius*Math.sin(a);
+    var pad=REST_MAX_HEIGHT/2+8;
+    var box=[Math.floor(x-pad),Math.floor(y-pad),Math.ceil(x+pad),Math.ceil(y+pad)];
+    function include(x,y,r){
+      box[0]=Math.min(box[0],Math.floor(x-r));box[1]=Math.min(box[1],Math.floor(y-r));
+      box[2]=Math.max(box[2],Math.ceil(x+r));box[3]=Math.max(box[3],Math.ceil(y+r));
+    }
+    function rays(pos){
+      var az=SUNANG+dir*pos.ha,rs=riseSetHourAngle(TESTLAT,pos.dec);
+      var angles=rs.polar?[az]:[az,az-rs.h0,az+rs.h0];
+      angles.forEach(function(t){include(EARTHX+MOONORBIT*Math.cos(t),EARTHY+MOONORBIT*Math.sin(t),6);});
+    }
+    if(sky){
+      include(EARTHX,EARTHY,EARTHR+3);rays(frameSolar);rays(sol);
+      var old=MOON_CACHE_DATA;
+      if(Math.floor(virtualNowMs()/MOON_CACHE_MS)!==MOON_CACHE_BUCKET){
+        var next=moonData(virtualNowMs());
+        include(old.x,old.y,MOONR+2);include(next.x,next.y,MOONR+2);
+        // Captions can switch sides as the Moon touches them.
+        if(old.x!==next.x||old.y!==next.y){
+          if(Math.max(old.y,next.y)+MOONR>=H-40||Math.min(old.y,next.y)-MOONR<60){
+            drawBase("scheduled");return;
+          }
+        }
+      }
+      frameTime=virtualNowMs();lastSkyBucket=Math.floor(now/skyInterval);
+    }
+    chargePatch=undefined;
+    restoreLiveTip();
+    box[0]=Math.max(0,box[0]);box[1]=Math.max(24,box[1]);
+    box[2]=Math.min(W-1,box[2]);box[3]=Math.min(H-1,box[3]);
+    // Keep historical overlay pixels outside this region.
+    var keep=0;
+    for(var i=0;i<tipCount;i++){
+      var pixel=tipPixels[i],px=pixel&255,py=pixel>>8;
+      if(px<box[0]||px>box[2]||py<box[1]||py>box[3])tipPixels[keep++]=pixel;
+    }
+    tipCount=keep;patchRect=box;
+    try{
+      g.setClipRect(box[0],box[1],box[2],box[3]);
+      g.setColor(BLACK).fillRect(box[0],box[1],box[2],box[3]);drawSun();
+      if(sky||box[0]<=EARTHX+EARTHR+2&&box[2]>=EARTHX-EARTHR-2&&
+         box[1]<=EARTHY+EARTHR+2&&box[3]>=EARTHY-EARTHR-2)drawEarth(sky?sol:frameSolar);
+      var moon=drawMoon(!sky);
+      drawOrbitHours(sky?sol:frameSolar);drawObserver(sky?sol:frameSolar);
+      drawRest(sol);drawLocationStatus(moon);drawDateTime(moon);
+    }finally{patchRect=undefined;g.setClipRect(0,0,W-1,H-1);}
+    lastBaseBucket=bin;lastClockMinute=Math.floor(now/60000);
+    drawHeaderClock();drawTimeOnly();paintTips();g.flip();
+    recordDraw("partial",start);
+  }
+
   function armMinute(){
     clear(minuteTimer);
     // Normal minute clock updates are cheap. Eclipse ephemerides normally run
@@ -1431,11 +1495,13 @@
           if(ECLIPSE_ENABLED&&Date.now()>=nextEclipseCheck)eclipseActive=updateEclipse();
           /* Rebuild Earth when shadow moves/disappears: no accumulated black trail.
              Far from eclipse, keep the original five-minute base refresh. */
-          if(restRetry||wasActive||eclipseActive||Math.floor(Date.now()/300000)!==lastBaseBucket||
+          var skyDue=Math.floor(Date.now()/skyInterval)!==lastSkyBucket;
+          if(restRetry||wasActive||eclipseActive||
              (safeSolar().el>=0)!==lastObserverDay)drawBase("scheduled");
+          else if(skyDue||REST_ENABLED&&Math.floor(Date.now()/300000)!==lastBaseBucket)updateRegion(skyDue);
           else if(REST_ENABLED&&Bangle.isCharging&&Bangle.isCharging()){
             var chargeStart=Date.now();
-            if(drawChargeOnly())recordDraw("other",chargeStart);else drawBase("scheduled");
+            if(drawChargeOnly())recordDraw("other",chargeStart);else updateRegion(false);
           }else if(Math.floor(Date.now()/60000)!==lastClockMinute){
             lastClockMinute=Math.floor(Date.now()/60000);
             var timeStart=Date.now();
