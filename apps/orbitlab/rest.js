@@ -657,7 +657,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
         debugFile=storage.open(name,"a");debugBytes=debugFile.getLength();debugDay=day;
       }
       var w=d&&d.window||{},bin=d||{},code=bin.result;
-      var values=[utc,event,"0.125",d?new Date(d.bucket*SLOT_MS).toISOString():"",
+      var values=[utc,event,"0.126",d?new Date(d.bucket*SLOT_MS).toISOString():"",
         bin.coverageSec,bin.activityCoverageSec,bin.activity,bin.activity300,bin.peaks,
         w.noiseG,w.driftG,w.stationary,w.shortStill,w.temperature,w.tempAt,w.tempRate,w.delta,
         w.hrSeconds,w.goodSeconds,bin.confidence,bin.wearSeconds,w.state,w.reason,

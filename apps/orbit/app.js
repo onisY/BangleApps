@@ -1,4 +1,4 @@
-/* tenkyu 0.125 (orbit storage) */
+/* tenkyu 0.126 (orbit storage) */
 (function(){
   var W=g.getWidth(),H=g.getHeight();
   var Storage=require("Storage"),CFGFILE="orbit.json";
@@ -520,6 +520,12 @@
     widgetDrawWrapper=undefined;nativeDrawWidgets=undefined;
   }
 
+  function hitsPatch(x,y,r){
+    if(!patchRect)return true;
+    var dx=Math.max(patchRect[0]-x,0,x-patchRect[2]);
+    var dy=Math.max(patchRect[1]-y,0,y-patchRect[3]);
+    return dx*dx+dy*dy<=r*r;
+  }
   function drawSun(recolorOnly){
     var i,solarColor=eclipseActive?RED:YELLOW;
     var detailColor=eclipseActive?RED:ORANGE;
@@ -527,6 +533,7 @@
     // recoloring the Sun after the progressive Earth layer was drawn.
     if(!recolorOnly)g.setColor(0x8410).drawLine(EARTHX,EARTHY,SUNX,SUNY);
 
+    if(!hitsPatch(SUNX,SUNY,SUNR+SUNRAY+2))return;
     /* Cached corona rays: no redraw-time trigonometry. */
     g.setColor(detailColor);
     for(i=0;i<SUN_RAYS.length;i+=4)
@@ -710,6 +717,7 @@
 
     var m=MOON_CACHE_DATA;
     g.setColor(0x8410).drawCircle(EARTHX,EARTHY,MOONORBIT);
+    if(!hitsPatch(m.x,m.y,MOONR+2))return m;
     g.setColor(NAVY).fillCircle(m.x,m.y,MOONR);
     g.setColor(YELLOW).fillPoly(MOON_CACHE_LIT);
     g.setColor(BLACK).fillPoly(MOON_CACHE_FAR);
@@ -734,7 +742,7 @@
     g.setBgColor(BLACK).setColor(HOURCOLOR).setFont("Vector",HOURSIZE).setFontAlign(0,0);
     for(var h=0;h<24;h+=HOURSTEP){
       var x=Math.round(EARTHX+radius*ca),y=Math.round(EARTHY+radius*sa);
-      g.drawString(ROMAN[h%12],x,y,true);
+      if(hitsPatch(x,y,2*HOURSIZE+3))g.drawString(ROMAN[h%12],x,y,true);
       var nc=ca*cs-sa*ss;
       sa=sa*cs+ca*ss;ca=nc;
     }
@@ -970,13 +978,29 @@
   function recordDraw(kind,start){
     if(restService&&restService.recordDraw)restService.recordDraw(kind,start,Date.now());
   }
-  function paintTips(){
+  function paintTips(first){
 
     g.setColor(WHITE);
-    for(var i=0;i<tipCount;i++)g.setPixel(tipPixels[i]&255,tipPixels[i]>>8);
+    for(var i=first||0;i<tipCount;i++)g.setPixel(tipPixels[i]&255,tipPixels[i]>>8);
     paintLiveTip();
   }
 
+  // Only foreground pixels inside the rewritten clock/header can be lost.
+  function paintClockTips(header){
+    var box=TIMEBOX;
+    if(!box&&!header)return;
+    var top=header?0:box.y,bottom=box?box.y+box.h-1:23;
+    if(header)bottom=Math.max(23,bottom);
+    if(bottom<EARTHY-MOONORBIT-REST_MAX_HEIGHT-2)return;
+    g.setColor(WHITE);
+    for(var i=0;i<tipCount;i++){
+      var pixel=tipPixels[i],y=pixel>>8;
+      if(y<top||y>bottom)continue;
+      var x=pixel&255;
+      if(header&&y<24||box&&x>=box.x&&x<box.x+box.w&&y>=box.y&&y<box.y+box.h)
+        g.setPixel(x,y);
+    }
+  }
   // Convert the day's sunrise and sunset to absolute five-minute
   // bucket boundaries once; yesterday uses the same clock times.
   var restSunFirst=0,restSunLast=0;
@@ -1471,14 +1495,14 @@
     try{
       g.setClipRect(box[0],box[1],box[2],box[3]);
       g.setColor(BLACK).fillRect(box[0],box[1],box[2],box[3]);drawSun();
-      if(sky||box[0]<=EARTHX+EARTHR+2&&box[2]>=EARTHX-EARTHR-2&&
-         box[1]<=EARTHY+EARTHR+2&&box[3]>=EARTHY-EARTHR-2)drawEarth(sky?sol:frameSolar);
+      if(sky||hitsPatch(EARTHX,EARTHY,EARTHR+3))drawEarth(sky?sol:frameSolar);
       var moon=drawMoon(!sky);
       drawOrbitHours(sky?sol:frameSolar);drawObserver(sky?sol:frameSolar);
+      rememberChargeBackground(sol,moon);
       drawRest(sol);drawLocationStatus(moon);drawDateTime(moon);
     }finally{patchRect=undefined;g.setClipRect(0,0,W-1,H-1);}
     lastBaseBucket=bin;lastClockMinute=Math.floor(now/60000);
-    drawHeaderClock();drawTimeOnly();paintTips();g.flip();
+    drawHeaderClock();if(TIMEPOS!==0)drawTimeOnly();paintClockTips(true);paintTips(keep);g.flip();
     recordDraw("partial",start);
   }
 
@@ -1505,7 +1529,7 @@
           }else if(Math.floor(Date.now()/60000)!==lastClockMinute){
             lastClockMinute=Math.floor(Date.now()/60000);
             var timeStart=Date.now();
-            restoreLiveTip();drawTimeOnly();paintTips();try{g.flip();}catch(e){}
+            restoreLiveTip();drawTimeOnly();paintClockTips(false);paintLiveTip();try{g.flip();}catch(e){}
             recordDraw("other",timeStart);
           }
         }catch(e){recoverFrame(e);}
