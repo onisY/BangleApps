@@ -1,4 +1,4 @@
-/* tenkyu 0.126 (orbit storage) */
+/* tenkyu 0.127 (orbit storage) */
 (function(){
   var W=g.getWidth(),H=g.getHeight();
   var Storage=require("Storage"),CFGFILE="orbit.json";
@@ -605,7 +605,19 @@
     }
   }
 
+  function loadMetrics(){
+    var r=Bangle.orbitRest;return r&&r.loadStats&&r.loadStats();
+  }
+  function noteLight(on){
+    var r=Bangle.orbitRest;if(r&&r.light)r.light(on,Date.now());
+  }
   function drawEarth(sol){
+    var m=loadMetrics();
+    if(!m)return drawEarthContent(sol);
+    var t=Date.now();m.earth_n++;
+    try{return drawEarthContent(sol);}finally{m.earth_ms+=Date.now()-t;}
+  }
+  function drawEarthContent(sol){
     buildLightingInto(sol.dec,EARTHX,EARTHY);
     var sunAng=Math.atan2(SUNY-EARTHY,SUNX-EARTHX);
     var baseA=sunAng+(VIEW_SOUTH?sol.ha:-sol.ha);
@@ -706,11 +718,18 @@
   }
 
   function drawMoon(frozen){
+    var m=loadMetrics();
+    if(!m)return drawMoonContent(frozen);
+    var t=Date.now();m.moon_n++;
+    try{return drawMoonContent(frozen);}finally{m.moon_ms+=Date.now()-t;}
+  }
+  function drawMoonContent(frozen){
     var nowMs=virtualNowMs();
     var bucket=Math.floor(nowMs/MOON_CACHE_MS);
 
     /* Cache lunar geometry for 30 minutes; motion stays sub-pixel at this scale. */
     if(!frozen&&bucket!==MOON_CACHE_BUCKET || MOON_CACHE_DATA===undefined){
+      var lm=loadMetrics();if(lm)lm.moon_geom++;
       rebuildMoonGeometry(nowMs);
       MOON_CACHE_BUCKET=bucket;
     }
@@ -1029,6 +1048,12 @@
     try{drawRestHistory(sol);}catch(e){restRetry=true;perf.restError=String(e);}
   }
   function drawRestHistory(sol){
+    var m=loadMetrics();
+    if(!m)return drawRestHistoryContent(sol);
+    var t=Date.now();m.graph_n++;
+    try{return drawRestHistoryContent(sol);}finally{m.graph_ms+=Date.now()-t;}
+  }
+  function drawRestHistoryContent(sol){
     var now=Date.now();
     try{restService.sync(now);}catch(e){restRetry=true;perf.restSyncError=String(e);}
     if(!patchRect)tipCount=0;
@@ -1040,6 +1065,7 @@
     var request=Storage.read("orbit.perfrequest");
     if(!request){
       restService.draw(g,args);
+      var m=loadMetrics();if(m)m.hist_bins+=args.perf.historyBins||0;
       return;
     }
     Storage.erase("orbit.perfrequest");
@@ -1173,6 +1199,7 @@
   }
 
   function drawBase(kind){
+    var m=loadMetrics();if(m){m.full++;if(restRetry)m.retries++;}
     var start=Date.now();
     liveTip=tipBackground=undefined;
     cancelProgressive();
@@ -1251,7 +1278,7 @@
     clear(transitionTimer);transitionTimer=undefined;
     mode="transition";interactive=false;
     try{Bangle.setLocked(false);}catch(e){}
-    try{Bangle.setBacklight(true);}catch(e){}
+    try{Bangle.setBacklight(true);noteLight(true);}catch(e){}
     showTransition(label);
     // Yield one event loop before the new screen's heavy drawing starts.
     transitionTimer=setTimeout(function(){
@@ -1271,7 +1298,7 @@
     interactive=true;
     try{Bangle.setLocked(false);}catch(e){}
     try{if(!Bangle.isLCDOn())Bangle.setLCDPower(1);}catch(e){}
-    try{Bangle.setBacklight(true);}catch(e){}
+    try{Bangle.setBacklight(true);noteLight(true);}catch(e){}
     armIdle();
   }
 
@@ -1282,7 +1309,7 @@
     /* Bangle.js 2 uses a memory-in-pixel LCD which is normally left powered.
        Only switch the backlight off here. Forcing LCD power off bypasses the
        normal Q3 wake path because lcdPowerTimeout is intentionally zero. */
-    try{Bangle.setBacklight(false);}catch(e){}
+    try{Bangle.setBacklight(false);noteLight(false);}catch(e){}
     try{Bangle.setLocked(true);}catch(e){} // Keep LCD on, disable power-hungry touch.
   }
 
@@ -1295,7 +1322,7 @@
     interactive=!!keepInteractive;
     if(interactive){
       try{Bangle.setLocked(false);}catch(e){}
-      try{Bangle.setBacklight(true);}catch(e){}
+      try{Bangle.setBacklight(true);noteLight(true);}catch(e){}
       armIdle();
     }else{
       try{Bangle.setLocked(true);}catch(e){}
@@ -1406,7 +1433,7 @@
 
   function onLCD(on){
     if(!on){
-      cancelProgressive(); // Don't spend CPU on layers while LCD is off.
+      noteLight(false);cancelProgressive(); // Don't spend CPU on layers while LCD is off.
       try{Bangle.setLocked(true);}catch(e){}
       clear(minuteTimer);minuteTimer=undefined;
       clear(transitionTimer);transitionTimer=undefined;
@@ -1430,7 +1457,7 @@
     if(mode==="tenkyu"){
       interactive=true;
       try{Bangle.setLocked(false);}catch(e){}
-      try{Bangle.setBacklight(true);}catch(e){}
+      try{Bangle.setBacklight(true);noteLight(true);}catch(e){}
       // Existing clock drawing may be expensive after LCD power restoration.
       queueTransition("Orbit...",function(){
         mode="tenkyu";interactive=true;drawProgressively();armMinute();armIdle();
@@ -1492,6 +1519,7 @@
       if(px<box[0]||px>box[2]||py<box[1]||py>box[3])tipPixels[keep++]=pixel;
     }
     tipCount=keep;patchRect=box;
+    var lm=loadMetrics();if(lm)lm[sky?"sky_patch":"rest_patch"]++;
     try{
       g.setClipRect(box[0],box[1],box[2],box[3]);
       g.setColor(BLACK).fillRect(box[0],box[1],box[2],box[3]);drawSun();
@@ -1528,6 +1556,7 @@
             if(drawChargeOnly())recordDraw("other",chargeStart);else updateRegion(false);
           }else if(Math.floor(Date.now()/60000)!==lastClockMinute){
             lastClockMinute=Math.floor(Date.now()/60000);
+            var lm=loadMetrics();if(lm)lm.minute++;
             var timeStart=Date.now();
             restoreLiveTip();drawTimeOnly();paintClockTips(false);paintLiveTip();try{g.flip();}catch(e){}
             recordDraw("other",timeStart);
@@ -1560,7 +1589,7 @@
 
   function cleanup(){
     if(killed)return;
-    killed=true;clear(midnightTimer);clear(restRedrawTimer);chargePatch=undefined;powerDraw=undefined;
+    noteLight(false);killed=true;clear(midnightTimer);clear(restRedrawTimer);chargePatch=undefined;powerDraw=undefined;
     clear(transitionTimer);transitionTimer=undefined;
     stopOrbitTimers();cancelProgressive();
     if(eclipseDisplay)eclipseDisplay.reset();

@@ -330,6 +330,14 @@ function create(options){
     options.saved.diag.slice(-12):[];
   var lpX,lpY,lpZ,qOld,qPrev;
   var tracker=wearTracker(Object.assign({},options.wearProfile||{},{restWearHold:options.holdEnabled!==false}),options.saved&&options.saved.wearMemory),wearOff=0,wearSeen=0,wearError=0,wearAt=-1,wearReason="";
+  if(options.loadStats){
+    var computeWindow=tracker.result,lastCounted;
+    tracker.result=function(ms){
+      var window=computeWindow(ms);
+      if(window!==lastCounted){options.loadStats.wear_calcs++;lastCounted=window;}
+      return window;
+    };
+  }
   var wakeG2=Math.pow(Math.max(0.15,5*tracker.config.noiseG),2);
   function updateWear(ms) {
     var tick=Math.floor(ms/10000);
@@ -495,7 +503,7 @@ function create(options){
       if(paused){if(continuous)pausedMs+=Math.min(dt,ms-current*SLOT_MS);}
       else{
         if(continuous&&!wasPaused)activityCovered+=Math.min(dt,ms-current*SLOT_MS);
-        peakOps++;detectPeak(a,continuous?dt:0);
+        peakOps++;if(options.loadStats)options.loadStats.peak_calls++;detectPeak(a,continuous?dt:0);
       }
       px=a.x;py=a.y;pz=a.z;
     }
@@ -596,10 +604,47 @@ function install(bangle,storage,events,clock,observe,hardware) {
     charging=false,chargePercent=0,lastOptical="";
   var HR_ID="orbitrest", generation=0, lastTempRequest=-Infinity, lastEpisode=-1, liveOff=false, lastEventTime=-1;
   hardware=hardware||bangle;
+  // Flush at the next received event. Actual bounds also describe short sessions.
+  var fields="raw used peak_calls wear_calcs sample_n sample_ms temp hr_start hr_ms light_ms save_n save_ms earth_n earth_ms moon_n moon_ms moon_geom graph_n graph_ms hist_bins new_bins sky_patch rest_patch full opening minute wear draw_ms max_draw_ms retries charge_changes".split(" ");
+  var loadStats={},since=clock(),session=since,nextFlush=(Math.floor(since/SLOT_MS)+1)*SLOT_MS;
+  var lastBatterySlot=-1,loadFile,loadDay,hrSince,lightSince;
+  function resetLoad(){fields.forEach(function(k){loadStats[k]=0;});}
+  resetLoad();
+  function light(on,ms){
+    if(lightSince!==undefined)loadStats.light_ms+=Math.max(0,ms-lightSince);
+    lightSince=on?ms:undefined;
+  }
+  function flushLoad(now,force){
+    if(!force&&now>=since&&now<nextFlush)return;
+    if(settings&&settings.restDebug!==false&&storage.open&&now>since){
+      try{
+        var day=new Date(since).toISOString().slice(0,10).replace(/-/g,"");
+        var name="orbit-load-"+day+".csv";
+        if(storage.getFree()>69632){
+          if(loadDay!==day||!loadFile){
+            var old=storage.list(/^orbit-load-/, {sf:true}).filter(function(n){return /^orbit-load-\d{8}\.csv$/.test(n)&&n!==name;}).sort();
+            while(old.length>6)storage.open(old.shift(),"r").erase();
+            loadFile=storage.open(name,"a");loadDay=day;
+          }
+          if(hrSince!==undefined){loadStats.hr_ms+=Math.max(0,now-hrSince);hrSince=now;}
+          light(lightSince!==undefined,now);
+          var slot=Math.floor(now/7200000),pct="";
+          if(slot!==lastBatterySlot&&events&&events.getBattery)pct=events.getBattery();
+          var row=[since,now,session,"0.127",Math.max(3,Math.min(15,settings.skyMinutes|0||5)),+!!settings.restEco,+!!charging,pct];
+          fields.forEach(function(k){row.push(loadStats[k]);});
+          var header="start_ms,end_ms,session_ms,version,sky_min,eco,charging_end,battery_pct,"+fields.join(",");
+          loadFile.write((loadFile.getLength()?"":header+"\n")+row.join(",")+"\n");lastBatterySlot=slot;
+        }
+      }catch(e){loadFile=undefined;}
+    }
+    if(hrSince!==undefined)hrSince=now;
+    if(lightSince!==undefined)lightSince=now;
+    resetLoad();since=now;nextFlush=(Math.floor(now/SLOT_MS)+1)*SLOT_MS;
+  }
   function log(kind,value,ms){if(observe)observe(kind,value,ms);}
   function measureTemperature(now,d){
     if(!d.allowTemp||now-lastTempRequest<(d.fastTemp?9500:d.motionEdge?60000:299500))return;
-    lastTempRequest=now;
+    lastTempRequest=now;loadStats.temp++;
     var ticket=generation;
     try{
       var p=caseTemperature(hardware,now);
@@ -628,6 +673,8 @@ function install(bangle,storage,events,clock,observe,hardware) {
   function recordDraw(kind,start,end){
     if(!enabled||settings.restDebug===false||end<start)return;
     var m=metrics(Math.floor(start/SLOT_MS));
+    loadStats.draw_ms+=end-start;loadStats.max_draw_ms=Math.max(loadStats.max_draw_ms,end-start);
+    if(kind==="opening"||kind==="wear")loadStats[kind]++;
     if(kind==="scheduled")m.scheduled++;
     if(kind==="wear")m.wear++;
     m.maxDraw=Math.max(m.maxDraw,end-start);
@@ -657,7 +704,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
         debugFile=storage.open(name,"a");debugBytes=debugFile.getLength();debugDay=day;
       }
       var w=d&&d.window||{},bin=d||{},code=bin.result;
-      var values=[utc,event,"0.126",d?new Date(d.bucket*SLOT_MS).toISOString():"",
+      var values=[utc,event,"0.127",d?new Date(d.bucket*SLOT_MS).toISOString():"",
         bin.coverageSec,bin.activityCoverageSec,bin.activity,bin.activity300,bin.peaks,
         w.noiseG,w.driftG,w.stationary,w.shortStill,w.temperature,w.tempAt,w.tempRate,w.delta,
         w.hrSeconds,w.goodSeconds,bin.confidence,bin.wearSeconds,w.state,w.reason,
@@ -716,12 +763,14 @@ function install(bangle,storage,events,clock,observe,hardware) {
   }
   function persist(entry){
     if(!engine)return;
-    var event="saved";
+    var event="saved",started=clock();
     try{
       var h=engine.snapshot();
       if(historyBlocked)delete h.diag;
       if(storage.writeJSON(historyBlocked?recoveryFile:"orbit.rest.json",h)===false)event="history_write_failed";
     }catch(e){event="history_write_failed";}
+    loadStats.save_n++;loadStats.save_ms+=clock()-started;
+    if(entry)loadStats.new_bins++;
     if(entry&&settings.restDebug!==false&&rawAt<(entry.bucket+1)*SLOT_MS){
       if(pendingRow)debugRow(pendingRow.event,pendingRow.entry);
       pendingRow={event:event,entry:entry};
@@ -731,6 +780,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
   function isCharging(){try{return !!bangle.isCharging();}catch(e){return false;}}
   function stopProbe() {
     if(timer!==undefined){clearTimeout(timer);timer=undefined;}
+    if(hrSince!==undefined){loadStats.hr_ms+=Math.max(0,clock()-hrSince);hrSince=undefined;}
     if(probe&&probe.ownsPower)try{bangle.setHRMPower(0,HR_ID);}catch(e){}
     probe=undefined;
   }
@@ -799,7 +849,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
     // Reference-counted ID keeps the LED powered if another user finishes early.
     try{
       if(bangle.setHRMPower(1,HR_ID)===false)throw new Error("HRM unavailable");
-      engine.setWearError(false);log("hr_error",0,now);
+      hrSince=now;loadStats.hr_start++;engine.setWearError(false);log("hr_error",0,now);
     }catch(e){
       stopProbe();engine.setWearError(true);log("hr_error",1,now);failures++;
       lastStatus="Power error";nextProbeAt=now+(failures===1?60000:900000);return;
@@ -814,14 +864,16 @@ function install(bangle,storage,events,clock,observe,hardware) {
       nextProbeAt=nextSample=nextControl=nextBattery=0;
     }
     lastEventTime=now;
-    if(settings.restDebug!==false)receive(now);
+    if(settings.restDebug!==false){if(now>=nextFlush||now<since)flushLoad(now,false);loadStats.raw++;receive(now);}
     if(settings.restEco){
       if(now<nextSample)return;
       nextSample=nextSample&&now-nextSample<=200?nextSample+200:now+200;
     }
     if(now>=nextBattery){nextBattery=now+60000;if(isCharging()!==charging)onCharging(isCharging());}
     if(charging){engine.sync(now);return;}
-    engine.sample(a,now);
+    if(settings.restDebug!==false&&++loadStats.used%127===1){
+      var started=clock();engine.sample(a,now);loadStats.sample_ms+=clock()-started;loadStats.sample_n++;
+    }else engine.sample(a,now);
     if(now<nextControl)return;
     nextControl=(Math.floor(now/10000)+1)*10000;
     var d=verdict(now);
@@ -851,12 +903,12 @@ function install(bangle,storage,events,clock,observe,hardware) {
     chargeTimer=undefined;
     if(!enabled||!charging)return;
     if(!isCharging()){onCharging(false);return;}
-    chargePercent=battery();engine.setCharging(true,chargePercent,clock());engine.sync(clock());
+    flushLoad(clock(),false);chargePercent=battery();engine.setCharging(true,chargePercent,clock());engine.sync(clock());
     chargeTimer=setTimeout(chargeTick,60000);
   }
   function onCharging(v) {
     if(!enabled)return;
-    var was=charging;
+    var was=charging;if(!!v!==was)loadStats.charge_changes++;
     engine.sync(clock());charging=!!v;stopProbe();stopCharge();
     generation++;lastTempRequest=-Infinity;lastEpisode=-1;liveOff=false;
     failures=0;nextProbeAt=clock();chargePercent=battery();
@@ -868,7 +920,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var original=storage.readJSON("orbit.json",1)||{};
     var s=migrateSettings(Object.assign({},original,input||{})),newKey=JSON.stringify(restProfile(s)),on=s.restEnabled!==false;
     if(original.restAlgorithmVersion!==4||original.restScaleVersion!==6||original.restPowerVersion!==1)try{storage.writeJSON("orbit.json",s);}catch(e){}
-    if(enabled===on&&key===newKey){if(settings)settings.restDebug=s.restDebug;return;}
+    if(enabled===on&&key===newKey){if(settings){settings.restDebug=s.restDebug;settings.skyMinutes=s.skyMinutes;}return;}
     generation++;stopProbe();stopCharge();
     if(enabled){bangle.removeListener("accel",onAccel);bangle.removeListener("HRM",onHRM);bangle.removeListener("charging",onCharging);persist();}
     enabled=on;key=newKey;settings=s;lastOptical="";
@@ -880,7 +932,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
       debugProfile=[profile.restThreshold,profile.restActivityT1,profile.restActivityT2,profile.restActivityT3,
         profile.restActivityT4,profile.restActivityT5,profile.restWearNoiseG,profile.restWearDriftG,profile.restTempDeltaC,
         profile.restPulseConfidence,profile.restAbsentRatio,profile.restProbeSeconds,profile.restEco,profile.restWearEnabled,profile.restWearHold].join(",");
-      engine=create({thresholdG:s.restThreshold,
+      engine=create({loadStats:s.restDebug===false?undefined:loadStats,thresholdG:s.restThreshold,
         activityThresholds:[s.restActivityT1,s.restActivityT2,s.restActivityT3,s.restActivityT4,s.restActivityT5],
         activityScale:s.restEco?1.65:1,wearThresholdG:s.restWearThreshold,wearEnabled:s.restWearEnabled,
         holdEnabled:s.restWearHold!==false,wearProfile:s,nowMs:clock(),
@@ -889,7 +941,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
       onCharging(isCharging());
     }else engine=undefined;
   }
-  var api={recordDraw:recordDraw,configure:configure,save:persist,isEnabled:function(){return enabled;},
+  var api={loadStats:function(){return enabled&&settings.restDebug!==false?loadStats:undefined;},light:light,recordDraw:recordDraw,configure:configure,save:persist,isEnabled:function(){return enabled;},
     draw:function(g,map){draw(g,engine,map);},getEngine:function(){return engine;},
     isProbing:function(){return !!probe;},sync:function(ms){if(engine)engine.sync(ms);},
     getDiagnostics:function(){
@@ -901,7 +953,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
   bangle.orbitRest=api;
   if(events)events.on("kill",function(){
     if(pendingRow){debugRow(pendingRow.event,pendingRow.entry);pendingRow=undefined;}
-    generation++;stopProbe();stopCharge();persist();enabled=false;
+    generation++;stopProbe();stopCharge();persist();flushLoad(clock(),true);enabled=false;
     bangle.removeListener("accel",onAccel);bangle.removeListener("HRM",onHRM);bangle.removeListener("charging",onCharging);
   });
   configure(storage.readJSON("orbit.json",1)||{});
@@ -1004,6 +1056,7 @@ function draw(graphics,engine,map){
       var extent=height/2+(r+height)*7*Math.abs(step)+3,c=map.clip;
       return x+extent<c[0]||x-extent>c[2]||y+extent<c[1]||y-extent>c[3];
     }:undefined);
+  if(perf)perf.historyBins=bars;
   // Show the active charging window immediately, without waiting five minutes.
   var live=engine.getLive&&engine.getLive(now);
   if(live&&live.charging&&live.bucket===Math.floor(now/SLOT_MS)){

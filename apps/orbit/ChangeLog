@@ -48,3 +48,4 @@ Pages rebuild after enabling Actions.
 0.124: Recover rest bars from available diagnostic logs when stored history is unreadable, and resume persistence in a separate file.
 0.125: Clip routine sky and five-minute history updates; choose a 3-15 minute sky interval in Bodies.
 0.126: Avoid replaying unchanged wear pixels on minute ticks, cull off-patch graphics and retain charging background patches.
+0.127: Export five-minute workload counters and two-hour battery samples in daily CSV files.
