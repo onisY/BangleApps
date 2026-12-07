@@ -2,7 +2,7 @@
 (function(back){
   var Storage=require("Storage");
   // Read-only version display: title is not a selectable button.
-  var VERSION="0.127";
+  var VERSION="0.128";
   var REST_THRESHOLDS=[0.001,0.003,0.009,0.027,0.081,0.243,0.729];
   var REST_ACTIVITY_DEFAULTS=[0.1,3,60,200,500];
   // Bangle.js 2 has a 3-bit colour screen (8 actual dial colours).
@@ -32,9 +32,9 @@
     return best;
   }
 
-  var C,P,JPI,cityOffsets,cityCacheIndex=-1,cityCache;
+  var C,P,JPI,jpPages,cityOffsets,cityCacheIndex=-1,cityCache;
   var JPFILE="orbitjp.dat",CITYFILE="orbitcities.dat",
-    jpPrefCache=-1,jpMunicipalities;
+    jpPrefCache=-1,jpPageCache=-1,jpMunicipalities;
   var CFG="orbit.json",CAL="orbit.cal.json",EVENTS="orbit.events.json";
   var GPS_ID="orbitsettings";
   var COLORS=["red","yellow","green","blue","cyan","magenta","orange","white","gray","black"];
@@ -52,7 +52,7 @@
     if(C&&P)return;
     var d=require("orbitloc");
     // Country names are an inexpensive string index; city lists stay on flash.
-    C=d.countryNames.split("|");P=d.prefs;JPI=d.jpidx||[];
+    C=d.countryNames.split("|");P=d.prefs;JPI=d.jpidx||[];jpPages=d.jpPages;
     cityOffsets=d.cityOffsets;
     d=undefined;
   }
@@ -63,7 +63,7 @@
   function releasePlaceData(){
     releaseMunicipalities();
     cityCache=undefined;cityCacheIndex=-1;
-    C=undefined;P=undefined;JPI=undefined;cityOffsets=undefined;
+    C=undefined;P=undefined;JPI=jpPages=undefined;cityOffsets=undefined;
     try{
       if(typeof Modules!=="undefined"&&Modules.getCached){
         var mc=Modules.getCached();
@@ -93,23 +93,18 @@
     for(var i=0;P&&i<P.length;i++)if(P[i][0]===name)return i;
     return -1;
   }
-  function loadMunicipalities(pi){
-    loadPlaceIndex();
-    pi=Math.max(0,Math.min(P.length-1,pi|0));
-    if(jpPrefCache===pi&&jpMunicipalities)return jpMunicipalities;
-    releaseMunicipalities();
-    var list;
-    try{
-      var q=JPI[pi];
-      if(q){
-        var raw=Storage.read(JPFILE,q[0],q[1]);
-        if(raw)list=JSON.parse(raw);
-        raw=undefined;
-      }
-    }catch(e){list=undefined;}
-    if(!list||!list.length)list=P[pi][1]||[];
-    jpPrefCache=pi;jpMunicipalities=list;
-    return list;
+  function municipalityCount(pi){
+    return parseInt(jpPages[pi],10);
+  }
+  function loadMunicipalities(pi,page){
+    if(jpPrefCache===pi&&jpPageCache===page)return jpMunicipalities;
+    var offsets=jpPages[pi].split(" "),start=+offsets[page+1];
+    // Exclude the comma or final outer bracket after the last record.
+    var len=+offsets[page+2]-start-1;
+    var raw=Storage.read(JPFILE,JPI[pi][0]+start,len);
+    var rows=JSON.parse("["+raw+"]");
+    jpPrefCache=pi;jpPageCache=page;jpMunicipalities=rows;
+    return rows;
   }
 
   function appCfg(){
@@ -212,11 +207,13 @@
     // Do not parse even one municipality/city record to show Place name.
     if(withCities===false)return;
     if(s.countryName==="Japan"){
-      var ml=loadMunicipalities(s.pref),found=-1;
-      if(s.placeStateVersion!==1&&s.locName)
-        for(var i=0;i<ml.length;i++)if(ml[i][0]===s.locName){found=i;break;}
-      if(found>=0)s.municipality=found;
-      s.municipality=Math.max(0,Math.min(Math.max(0,ml.length-1),s.municipality|0));
+      var count=municipalityCount(s.pref);
+      if(s.placeStateVersion!==1&&s.locName){
+        for(var i=0;i<count;i++){
+          if(loadMunicipalities(s.pref,Math.floor(i/7))[i%7][0]===s.locName){s.municipality=i;break;}
+        }
+      }
+      s.municipality=Math.max(0,Math.min(count-1,s.municipality|0));
     }else{
       var ci=countryIndex(s.countryName),list=loadCities(ci),f=-1;
       if(s.placeStateVersion!==1&&s.locName)
@@ -342,18 +339,20 @@
     },0);
   }
   function municipalityPage(s,page){
-    var ml=loadMunicipalities(s.pref),size=7;
-    if(page*size>=ml.length)page=0;
+    loadPlaceIndex();
+    var size=7,count=municipalityCount(s.pref);
+    if(page<0||page*size>=count)page=0;
+    var ml=loadMunicipalities(s.pref,page);
     var m={"":{title:"Municipalities"},
       "< Back":function(){placeMenu(s);}};
     if(page>0)m["< Previous"]=function(){municipalityPage(s,page-1);};
-    for(var i=page*size;i<Math.min((page+1)*size,ml.length);i++)
+    for(var i=0;i<ml.length;i++)
       (function(j){
         m[ml[j][0]]=function(){
-          s.municipality=j;saveSelectedPlace(s);placeMenu(s);
+          s.municipality=page*size+j;saveSelectedPlace(s);placeMenu(s);
         };
       })(i);
-    if((page+1)*size<ml.length)
+    if((page+1)*size<count)
       m["Next >"]=function(){municipalityPage(s,page+1);};
     E.showMenu(m);
   }
@@ -398,7 +397,7 @@
     for(i=start;i<Math.min(start+size,P.length);i++)(function(pi){
       m[P[pi][0]]=function(){
         s.pref=pi;s.municipality=0;s.placeStateVersion=1;
-        releaseMunicipalities();openPlace(s);
+        releaseMunicipalities();openMunicipalities(s);
       };
     })(i);
     if(start+size<P.length)m["Next >"]=function(){prefecturePage(s,page+1);};
@@ -408,8 +407,8 @@
     normalizePlaceState(s);
     var ci=countryIndex(s.countryName);
     if(s.countryName==="Japan"){
-      var jl=loadMunicipalities(s.pref);
-      return {group:P[s.pref][0],place:jl[s.municipality],ci:ci,pi:0};
+      var jl=loadMunicipalities(s.pref,Math.floor(s.municipality/7));
+      return {group:P[s.pref][0],place:jl[s.municipality%7],ci:ci,pi:0};
     }
     var list=loadCities(ci);
     return {group:C[ci],place:list[s.place],ci:ci,pi:s.place|0};

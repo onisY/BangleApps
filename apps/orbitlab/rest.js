@@ -630,7 +630,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
           light(lightSince!==undefined,now);
           var slot=Math.floor(now/7200000),pct="";
           if(slot!==lastBatterySlot&&events&&events.getBattery)pct=events.getBattery();
-          var row=[since,now,session,"0.127",Math.max(3,Math.min(15,settings.skyMinutes|0||5)),+!!settings.restEco,+!!charging,pct];
+          var row=[since,now,session,"0.128",Math.max(3,Math.min(15,settings.skyMinutes|0||5)),+!!settings.restEco,+!!charging,pct];
           fields.forEach(function(k){row.push(loadStats[k]);});
           var header="start_ms,end_ms,session_ms,version,sky_min,eco,charging_end,battery_pct,"+fields.join(",");
           loadFile.write((loadFile.getLength()?"":header+"\n")+row.join(",")+"\n");lastBatterySlot=slot;
@@ -704,7 +704,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
         debugFile=storage.open(name,"a");debugBytes=debugFile.getLength();debugDay=day;
       }
       var w=d&&d.window||{},bin=d||{},code=bin.result;
-      var values=[utc,event,"0.127",d?new Date(d.bucket*SLOT_MS).toISOString():"",
+      var values=[utc,event,"0.128",d?new Date(d.bucket*SLOT_MS).toISOString():"",
         bin.coverageSec,bin.activityCoverageSec,bin.activity,bin.activity300,bin.peaks,
         w.noiseG,w.driftG,w.stationary,w.shortStill,w.temperature,w.tempAt,w.tempRate,w.delta,
         w.hrSeconds,w.goodSeconds,bin.confidence,bin.wearSeconds,w.state,w.reason,
