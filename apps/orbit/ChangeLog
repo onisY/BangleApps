@@ -50,4 +50,4 @@ Pages rebuild after enabling Actions.
 0.126: Avoid replaying unchanged wear pixels on minute ticks, cull off-patch graphics and retain charging background patches.
 0.127: Export five-minute workload counters and two-hour battery samples in daily CSV files.
 0.128: Open municipalities directly and read seven records per page from flash.
-0.129: Restore the full initial-letter group when returning from country selection.
+0.129: Restore the full initial-letter group when returning from country selection. Verified selection and stored coordinates for all 1,970 places.
