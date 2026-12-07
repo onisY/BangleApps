@@ -2,7 +2,7 @@
 (function(back){
   var Storage=require("Storage");
   // Read-only version display: title is not a selectable button.
-  var VERSION="0.128";
+  var VERSION="0.129";
   var REST_THRESHOLDS=[0.001,0.003,0.009,0.027,0.081,0.243,0.729];
   var REST_ACTIVITY_DEFAULTS=[0.1,3,60,200,500];
   // Bangle.js 2 has a 3-bit colour screen (8 actual dial colours).
@@ -279,20 +279,20 @@
     releaseMunicipalities();
     openPlace(s);
   }
-  function countryPage(s,letter,page){
+  function countryPage(s,letter,page,range){
     var ids=[],i;
     for(i=0;i<C.length;i++)
       if(C[i].charAt(0).toUpperCase()===letter)ids.push(i);
     var size=7,start=page*size;
     if(start>=ids.length){page=0;start=0;}
     var m={"":{title:letter+" countries"},
-      "< Back":function(){countryLetters(s,letter);}};
-    if(page>0)m["< Previous"]=function(){countryPage(s,letter,page-1);};
+      "< Back":function(){countryLetters(s,range);}};
+    if(page>0)m["< Previous"]=function(){countryPage(s,letter,page-1,range);};
     for(i=start;i<Math.min(start+size,ids.length);i++)(function(ci){
       m[C[ci]]=function(){chosenCountry(s,ci);};
     })(ids[i]);
     if(start+size<ids.length)
-      m["Next >"]=function(){countryPage(s,letter,page+1);};
+      m["Next >"]=function(){countryPage(s,letter,page+1,range);};
     E.showMenu(m);
   }
   function countryLetters(s,range){
@@ -303,7 +303,7 @@
       for(var i=0;i<C.length;i++)
         if(C[i].charAt(0).toUpperCase()===letter)count++;
       if(count)(function(c,n){
-        m[c+" ("+n+")"]=function(){countryPage(s,c,0);};
+        m[c+" ("+n+")"]=function(){countryPage(s,c,0,range);};
       })(letter,count);
     }
     E.showMenu(m);
