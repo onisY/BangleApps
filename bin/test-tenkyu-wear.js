@@ -66,6 +66,22 @@ assert.notEqual(env.service.getEngine().snapshot().levels.slice(-2),'fe','no HR 
 assert(env.power.filter(x=>x[1]===1).length<=2,'retry uses backoff');
 env.service.configure({restEnabled:false});
 
+// Quiet inconclusive probes are timed from power-on. Real movement releases the wait.
+env=environment();
+env.run(base+2400000,'quiet');
+const starts=()=>env.power.filter(p=>p[1]).map(p=>p[0]);
+assert.equal(starts().length,3);
+assert.equal(starts()[1]-starts()[0],300000);
+assert.equal(starts()[2]-starts()[1],1800000);
+for(let dt=2400000;dt<2460000;dt+=80){
+  env.advance(base+dt);
+  env.b.emit('accel',{x:Math.sin(dt/500),y:0,z:1});
+}
+env.advance(base+2460000);
+env.run(base+2580000,'quiet');
+assert(starts().some(ms=>ms>=base+2460000),'movement and settling re-arm optical checks');
+env.events.emit('kill');
+
 const stale=r.create({wearEnabled:true,nowMs:base});
 for(let ms=base;ms<base+70000;ms+=80)stale.sample({x:0,y:0,z:1},ms);
 assert.equal(stale.getLive(base+180000).wear.state,"insufficient","live markers expire when accel stops");
