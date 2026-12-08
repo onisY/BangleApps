@@ -601,7 +601,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
   if(bangle.orbitRest)return bangle.orbitRest;
   var engine,enabled=false,settings,key,probe,timer,chargeTimer,nextProbeAt=0,
     nextBattery=0,nextSample=0,nextControl=0,failures=0,probeCount=0,lastStatus="Not started",lastAt=-1,
-    charging=false,chargePercent=0,lastOptical="";
+    charging=false,chargePercent=0,lastOptical="",quietRetryAt=0;
   var HR_ID="orbitrest", generation=0, lastTempRequest=-Infinity, lastEpisode=-1, liveOff=false, lastEventTime=-1;
   hardware=hardware||bangle;
   // Flush at the next received event. Actual bounds also describe short sessions.
@@ -630,7 +630,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
           light(lightSince!==undefined,now);
           var slot=Math.floor(now/7200000),pct="";
           if(slot!==lastBatterySlot&&events&&events.getBattery)pct=events.getBattery();
-          var row=[since,now,session,"0.129",Math.max(3,Math.min(15,settings.skyMinutes|0||5)),+!!settings.restEco,+!!charging,pct];
+          var row=[since,now,session,"0.130",Math.max(3,Math.min(15,settings.skyMinutes|0||5)),+!!settings.restEco,+!!charging,pct];
           fields.forEach(function(k){row.push(loadStats[k]);});
           var header="start_ms,end_ms,session_ms,version,sky_min,eco,charging_end,battery_pct,"+fields.join(",");
           loadFile.write((loadFile.getLength()?"":header+"\n")+row.join(",")+"\n");lastBatterySlot=slot;
@@ -704,7 +704,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
         debugFile=storage.open(name,"a");debugBytes=debugFile.getLength();debugDay=day;
       }
       var w=d&&d.window||{},bin=d||{},code=bin.result;
-      var values=[utc,event,"0.129",d?new Date(d.bucket*SLOT_MS).toISOString():"",
+      var values=[utc,event,"0.130",d?new Date(d.bucket*SLOT_MS).toISOString():"",
         bin.coverageSec,bin.activityCoverageSec,bin.activity,bin.activity300,bin.peaks,
         w.noiseG,w.driftG,w.stationary,w.shortStill,w.temperature,w.tempAt,w.tempRate,w.delta,
         w.hrSeconds,w.goodSeconds,bin.confidence,bin.wearSeconds,w.state,w.reason,
@@ -828,7 +828,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
     try{if(bangle.isHRMOn)powered=!!bangle.isHRMOn();}catch(e){powered=false;}
     var complete=powered&&now-p.at>=30000;
     var noContact=complete&&observeContact(p,now);
-    if(!powered)lastOptical="unavailable";
+    if(!powered){quietRetryAt=0;lastOptical="unavailable";}
     stopProbe();
     if(complete){
       engine.probeDone(p.at,now,noContact);log(noContact?"probe_off":"probe",p.at,now);
@@ -844,7 +844,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
       nextProbeAt=now+(failures===1?60000:900000);
     }
   }
-  function beginProbe(now) {
+  function beginProbe(now,quiet) {
     probe={at:now,ownsPower:true,events:0};probeCount++;lastAt=now;lastStatus="Measuring";lastOptical="";
     // Reference-counted ID keeps the LED powered if another user finishes early.
     try{
@@ -852,8 +852,10 @@ function install(bangle,storage,events,clock,observe,hardware) {
       hrSince=now;loadStats.hr_start++;engine.setWearError(false);log("hr_error",0,now);
     }catch(e){
       stopProbe();engine.setWearError(true);log("hr_error",1,now);failures++;
-      lastStatus="Power error";nextProbeAt=now+(failures===1?60000:900000);return;
+      quietRetryAt=0;lastStatus="Power error";nextProbeAt=now+(failures===1?60000:900000);return;
     }
+    // Count starts, including measurements interrupted before their timer expires.
+    if(quiet)quietRetryAt=now+(quietRetryAt?1800000:300000);
     timer=setTimeout(finishProbe,settings.restProbeSeconds*1000);
   }
   function onAccel(a) {
@@ -861,7 +863,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var now=clock();
     if(now+1000<lastEventTime){
       generation++;stopProbe();lastTempRequest=-Infinity;lastEpisode=-1;
-      nextProbeAt=nextSample=nextControl=nextBattery=0;
+      quietRetryAt=nextProbeAt=nextSample=nextControl=nextBattery=0;
     }
     lastEventTime=now;
     if(settings.restDebug!==false){if(now>=nextFlush||now<since)flushLoad(now,false);loadStats.raw++;receive(now);}
@@ -879,6 +881,12 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var d=verdict(now);
     if(settings.restWearEnabled||observe)measureTemperature(now,d);
     if(!settings.restWearEnabled)return;
+    var quiet=d.state==="wear_uncertain"&&d.stationary&&d.shortStill;
+    if(quietRetryAt){
+      if(d.motionEdge||d.state==="motion"||(d.episode>=0&&d.episode!==lastEpisode)){
+        quietRetryAt=0;nextProbeAt=now;failures=0;
+      }else if(d.state!=="wear_uncertain"&&d.state!=="insufficient")quietRetryAt=0;
+    }
     if(d.episode!==lastEpisode){
       // A probe must cover the current placement, not a preceding movement.
       if(probe)stopProbe();
@@ -892,7 +900,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
     if(probe){
       if(d.stationary&&d.shortStill)observeContact(probe,now);
       else probe.offSince=undefined;
-    }else if(now>=nextProbeAt)beginProbe(now);
+    }else if(now>=nextProbeAt&&(!quiet||now>=quietRetryAt))beginProbe(now,quiet);
   }
   function onHRM(h) {
     if(!enabled||charging||!settings.restWearEnabled)return;
@@ -911,7 +919,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var was=charging;if(!!v!==was)loadStats.charge_changes++;
     engine.sync(clock());charging=!!v;stopProbe();stopCharge();
     generation++;lastTempRequest=-Infinity;lastEpisode=-1;liveOff=false;
-    failures=0;nextProbeAt=clock();chargePercent=battery();
+    quietRetryAt=0;failures=0;nextProbeAt=clock();chargePercent=battery();
     engine.setCharging(charging,chargePercent,clock());
     if(charging)chargeTimer=setTimeout(chargeTick,60000);
     if(was||charging)persist();
@@ -926,7 +934,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
     enabled=on;key=newKey;settings=s;lastOptical="";
     settings.restWearEnabled=s.restWearEnabled!==false;
     settings.restProbeSeconds=limit(s.restProbeSeconds,30,60,30);
-    nextProbeAt=clock();nextBattery=0;nextSample=0;nextControl=0;failures=0;charging=false;
+    quietRetryAt=0;nextProbeAt=clock();nextBattery=0;nextSample=0;nextControl=0;failures=0;charging=false;
     if(enabled) {
       var profile=JSON.parse(newKey);
       debugProfile=[profile.restThreshold,profile.restActivityT1,profile.restActivityT2,profile.restActivityT3,
