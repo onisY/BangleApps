@@ -96,14 +96,33 @@ function processFiles(files, resolve) {
     });
   }
 
+  // tenkyu and Monitor own user settings, history and StorageFile logs.
+  // Use the same update path as the library, inside the current operation.
+  const tenkyu = app.id === "orbit" || app.id === "orbitlab";
+  if (tenkyu) {
+    const settingsFile = app.id + ".json";
+    const missing = app.storage.find(entry => entry.url && entry.content === undefined);
+    if (missing || !Array.isArray(app.data) || !app.data.some(entry => entry.name === settingsFile)) {
+      showToast(missing ? "Missing file: " + missing.url : "Missing settings declaration: " + settingsFile, "error");
+      return resolve();
+    }
+  }
+  const message = tenkyu
+    ? "Keep existing settings / 設定を引き継ぎます"
+    : "This will delete the existing version if installed.";
   showPrompt("Install App from Files",
-    `Install "${app.name}" (${app.id}) v${app.version}?\n\nThis will delete the existing version if installed.`
+    `Install "${app.name}" (${app.id}) v${app.version}?\n\n${message}`
   ).then(() => {
     // Use standard updateApp flow (remove old, check deps, upload new)
     return getInstalledApps().then(() => {
       const isInstalled = device.appsInstalled.some(i => i.id === app.id);
       
-      // If installed, use update flow; otherwise use install flow
+      if (isInstalled && tenkyu) {
+        return updateApp(app, {noNewOperation:true}).then(() => {
+          refreshMyApps();
+          refreshLibrary();
+        });
+      }
       const uploadPromise = isInstalled 
         ? Comms.getAppInfo(app).then(remove => {
             return Comms.removeApp(remove, {containsFileList:true});
