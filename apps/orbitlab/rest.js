@@ -130,8 +130,8 @@ function wearTracker(profile,memory,legacySampling) {
     }
     sec=next;n=0;sx=sy=sz=sq=0;
   }
-  function sample(a,ms){
-    if(!a||!isFinite(a.x)||!isFinite(a.y)||!isFinite(a.z)||!isFinite(ms))return;
+  function sample(a,ms,validated){
+    if(!validated&&(!a||!isFinite(a.x)||!isFinite(a.y)||!isFinite(a.z)||!isFinite(ms)))return;
     advance(ms);
     if(continuousFrom<0||ms<seen||ms-seen>MAX_GAP_MS)continuousFrom=ms;
     seen=ms;if(!n)first=ms;
@@ -493,7 +493,8 @@ function create(options){
       addCoverage(ms-boundary,priorWindow);
     }
     if(valid){
-      tracker.sample(a,ms);var window=updateWear(ms),wasPaused=paused;
+      tracker.sample(a,ms,true);
+      var window=lastWindow&&ms>=wearAt*10000&&ms<(wearAt+1)*10000?lastWindow:updateWear(ms),wasPaused=paused;
       var dx=paused?a.x-anchorX:0,dy=paused?a.y-anchorY:0,dz=paused?a.z-anchorZ:0;
       if(paused&&(window.state!=="off_candidate"||dx*dx+dy*dy+dz*dz>wakeG2)){
         paused=false;resumeUntil=ms+10000;wakes++;resetPeak();
@@ -605,40 +606,87 @@ function install(bangle,storage,events,clock,observe,hardware) {
   var HR_ID="orbitrest", generation=0, lastTempRequest=-Infinity, lastEpisode=-1, liveOff=false, lastEventTime=-1;
   hardware=hardware||bangle;
   // Flush at the next received event. Actual bounds also describe short sessions.
-  var fields="raw used peak_calls wear_calcs sample_n sample_ms temp hr_start hr_ms light_ms save_n save_ms earth_n earth_ms moon_n moon_ms moon_geom graph_n graph_ms hist_bins new_bins sky_patch rest_patch full opening minute wear draw_ms max_draw_ms retries charge_changes".split(" ");
+  var fields="raw used peak_calls wear_calcs sample_n sample_ms temp hr_start hr_ms light_ms save_n save_ms earth_n earth_ms moon_n moon_ms moon_geom graph_n graph_ms hist_bins new_bins sky_patch rest_patch full opening minute wear draw_ms max_draw_ms retries charge_changes backlight_ms unlocked_ms".split(" ");
   var loadStats={},since=clock(),session=since,nextFlush=(Math.floor(since/SLOT_MS)+1)*SLOT_MS;
-  var lastBatterySlot=-1,loadFile,loadDay,hrSince,lightSince;
+  var loadFile,loadDay,hrSince,lightSince;
   function resetLoad(){fields.forEach(function(k){loadStats[k]=0;});}
   resetLoad();
   function light(on,ms){
     if(lightSince!==undefined)loadStats.light_ms+=Math.max(0,ms-lightSince);
     lightSince=on?ms:undefined;
   }
+  // Device events include changes requested by other apps and firmware.
+  var lit,unlocked,stateAt,latestC,latestAt,nextPoll=0;
+  var powerNames=["isGPSOn","isCompassOn","isHRMOn","isBarometerOn"];
+  var powerCounts=[],polls=0;
+  function state(name){
+    try{if(typeof bangle[name]==="function")return !!bangle[name]();}catch(e){}
+  }
+  function account(now){
+    var dt=Math.max(0,now-stateAt);
+    if(lit)loadStats.backlight_ms+=dt;
+    if(unlocked)loadStats.unlocked_ms+=dt;
+    stateAt=now;
+  }
+  function backlightChanged(on){account(clock());lit=!!on;}
+  function lockChanged(locked){account(clock());unlocked=!locked;}
+  function initPower(now){
+    stateAt=now;
+    lit=state("isBacklightOn");
+    var locked=state("isLocked");
+    unlocked=locked===undefined?undefined:!locked;
+    nextPoll=0;
+  }
+  function pollPower(now){
+    nextPoll=now+10000;
+    polls++;
+    for(var i=0;i<powerNames.length;i++){
+      var on=state(powerNames[i]);
+      if(on!==undefined)powerCounts[i]=(powerCounts[i]||0)+(+on);
+    }
+  }
+  function batteryMv(){
+    // Bangle.js 2 divider, nominal firmware calibration (not cell-specific).
+    try{
+      if(typeof D3!=="undefined"&&typeof analogRead==="function"){
+        var adc=0;
+        for(var i=0;i<4;i++)adc+=analogRead(D3);
+        if(adc>0&&isFinite(adc))return Math.round(adc*1050/0.3144);
+      }
+    }catch(e){}
+    return "";
+  }
   function flushLoad(now,force){
     if(!force&&now>=since&&now<nextFlush)return;
+    account(now);
     if(settings&&settings.restDebug!==false&&storage.open&&now>since){
       try{
         var day=new Date(since).toISOString().slice(0,10).replace(/-/g,"");
-        var name="orbit-load-"+day+".csv";
+        var name="orbit-load-"+day+".v2.csv";
         if(storage.getFree()>69632){
           if(loadDay!==day||!loadFile){
-            var old=storage.list(/^orbit-load-/, {sf:true}).filter(function(n){return /^orbit-load-\d{8}\.csv$/.test(n)&&n!==name;}).sort();
+            var old=storage.list(/^orbit-load-/, {sf:true}).filter(function(n){return /^orbit-load-\d{8}(?:\.v2)?\.csv$/.test(n)&&n!==name;}).sort();
             while(old.length>6)storage.open(old.shift(),"r").erase();
             loadFile=storage.open(name,"a");loadDay=day;
           }
           if(hrSince!==undefined){loadStats.hr_ms+=Math.max(0,now-hrSince);hrSince=now;}
           light(lightSince!==undefined,now);
-          var slot=Math.floor(now/7200000),pct="";
-          if(slot!==lastBatterySlot&&events&&events.getBattery)pct=events.getBattery();
-          var row=[since,now,session,"0.129",Math.max(3,Math.min(15,settings.skyMinutes|0||5)),+!!settings.restEco,+!!charging,pct];
+          var pct=events&&events.getBattery?events.getBattery():"";
+          var row=[since,now,session,"0.130",Math.max(3,Math.min(15,settings.skyMinutes|0||5)),+!!settings.restEco,+!!charging,pct];
+          if(lit===undefined)loadStats.backlight_ms="";
+          if(unlocked===undefined)loadStats.unlocked_ms="";
           fields.forEach(function(k){row.push(loadStats[k]);});
-          var header="start_ms,end_ms,session_ms,version,sky_min,eco,charging_end,battery_pct,"+fields.join(",");
-          loadFile.write((loadFile.getLength()?"":header+"\n")+row.join(",")+"\n");lastBatterySlot=slot;
+          row.push(batteryMv(),latestC,latestAt,polls);
+          for(var i=0;i<powerNames.length;i++)row.push(powerCounts[i]);
+          var header="start_ms,end_ms,session_ms,version,sky_min,eco,charging_end,battery_pct,"+fields.join(",")+
+            ",battery_mv_est,case_c,temp_ms,polls,gps_on_n,compass_on_n,hrm_on_n,baro_on_n";
+          loadFile.write((loadFile.getLength()?"":header+"\n")+row.join(",")+"\n");
         }
       }catch(e){loadFile=undefined;}
     }
     if(hrSince!==undefined)hrSince=now;
     if(lightSince!==undefined)lightSince=now;
+    polls=0;powerCounts=[];
     resetLoad();since=now;nextFlush=(Math.floor(now/SLOT_MS)+1)*SLOT_MS;
   }
   function log(kind,value,ms){if(observe)observe(kind,value,ms);}
@@ -650,8 +698,10 @@ function install(bangle,storage,events,clock,observe,hardware) {
       var p=caseTemperature(hardware,now);
       if(p)p.then(function(reading){
         var ms=clock();
-        if(ticket===generation&&enabled&&!charging&&ms>=now&&ms-now<5000&&reading&&engine.temperature(reading.temperature,ms))
+        if(ticket===generation&&enabled&&!charging&&ms>=now&&ms-now<5000&&reading&&engine.temperature(reading.temperature,ms)){
+          latestC=reading.temperature;latestAt=ms;
           log("temperature",reading.temperature,ms);
+        }
       },function(){});
     }catch(e){/* No usable temperature: retain the previous wear state. */}
   }
@@ -704,7 +754,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
         debugFile=storage.open(name,"a");debugBytes=debugFile.getLength();debugDay=day;
       }
       var w=d&&d.window||{},bin=d||{},code=bin.result;
-      var values=[utc,event,"0.129",d?new Date(d.bucket*SLOT_MS).toISOString():"",
+      var values=[utc,event,"0.130",d?new Date(d.bucket*SLOT_MS).toISOString():"",
         bin.coverageSec,bin.activityCoverageSec,bin.activity,bin.activity300,bin.peaks,
         w.noiseG,w.driftG,w.stationary,w.shortStill,w.temperature,w.tempAt,w.tempRate,w.delta,
         w.hrSeconds,w.goodSeconds,bin.confidence,bin.wearSeconds,w.state,w.reason,
@@ -861,18 +911,28 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var now=clock();
     if(now+1000<lastEventTime){
       generation++;stopProbe();lastTempRequest=-Infinity;lastEpisode=-1;
-      nextProbeAt=nextSample=nextControl=nextBattery=0;
+      nextPoll=nextProbeAt=nextSample=nextControl=nextBattery=0;
     }
     lastEventTime=now;
-    if(settings.restDebug!==false){if(now>=nextFlush||now<since)flushLoad(now,false);loadStats.raw++;receive(now);}
+    if(settings.restDebug!==false){
+      if(now>=nextFlush||now<since)flushLoad(now,false);
+      loadStats.raw++;
+      receive(now);
+      if(now>=nextPoll)pollPower(now);}
     if(settings.restEco){
       if(now<nextSample)return;
       nextSample=nextSample&&now-nextSample<=200?nextSample+200:now+200;
     }
     if(now>=nextBattery){nextBattery=now+60000;if(isCharging()!==charging)onCharging(isCharging());}
     if(charging){engine.sync(now);return;}
-    if(settings.restDebug!==false&&++loadStats.used%127===1){
-      var started=clock();engine.sample(a,now);loadStats.sample_ms+=clock()-started;loadStats.sample_n++;
+    if(settings.restDebug!==false&&++loadStats.used%127===64&&now<nextControl){
+      // Exclude boundary saves and ten-second wear evaluations from normal samples.
+      var before=loadStats.save_n,started=clock();
+      engine.sample(a,now);
+      if(before===loadStats.save_n){
+        loadStats.sample_ms+=clock()-started;
+        loadStats.sample_n++;
+      }
     }else engine.sample(a,now);
     if(now<nextControl)return;
     nextControl=(Math.floor(now/10000)+1)*10000;
@@ -920,9 +980,21 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var original=storage.readJSON("orbit.json",1)||{};
     var s=migrateSettings(Object.assign({},original,input||{})),newKey=JSON.stringify(restProfile(s)),on=s.restEnabled!==false;
     if(original.restAlgorithmVersion!==4||original.restScaleVersion!==6||original.restPowerVersion!==1)try{storage.writeJSON("orbit.json",s);}catch(e){}
-    if(enabled===on&&key===newKey){if(settings){settings.restDebug=s.restDebug;settings.skyMinutes=s.skyMinutes;}return;}
+    if(enabled===on&&key===newKey&&settings&&settings.restDebug===s.restDebug){if(settings){settings.restDebug=s.restDebug;settings.skyMinutes=s.skyMinutes;}return;}
     generation++;stopProbe();stopCharge();
     if(enabled){bangle.removeListener("accel",onAccel);bangle.removeListener("HRM",onHRM);bangle.removeListener("charging",onCharging);persist();}
+    var changeAt=clock();
+    if(enabled){
+      flushLoad(changeAt,true);
+      bangle.removeListener("backlight",backlightChanged);
+      bangle.removeListener("lock",lockChanged);
+    }
+    since=changeAt;nextFlush=(Math.floor(since/SLOT_MS)+1)*SLOT_MS;
+    initPower(changeAt);
+    if(on&&s.restDebug!==false){
+      bangle.on("backlight",backlightChanged);
+      bangle.on("lock",lockChanged);
+    }
     enabled=on;key=newKey;settings=s;lastOptical="";
     settings.restWearEnabled=s.restWearEnabled!==false;
     settings.restProbeSeconds=limit(s.restProbeSeconds,30,60,30);
@@ -954,6 +1026,8 @@ function install(bangle,storage,events,clock,observe,hardware) {
   if(events)events.on("kill",function(){
     if(pendingRow){debugRow(pendingRow.event,pendingRow.entry);pendingRow=undefined;}
     generation++;stopProbe();stopCharge();persist();flushLoad(clock(),true);enabled=false;
+    bangle.removeListener("backlight",backlightChanged);
+    bangle.removeListener("lock",lockChanged);
     bangle.removeListener("accel",onAccel);bangle.removeListener("HRM",onHRM);bangle.removeListener("charging",onCharging);
   });
   configure(storage.readJSON("orbit.json",1)||{});
