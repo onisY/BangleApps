@@ -109,7 +109,8 @@ function appHarness(enabled,iso,options={}){
       log.push({op:k,args:a,color});return g;
     }});
   class Clock extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
-  const bangle={orbitRest:options.rest,setGPSPower:()=>{},setUI:ui=>{if(ui)events.swipe=ui.swipe;},loadWidgets:()=>{},drawWidgets:()=>{},
+  const bangle={orbitRest:options.rest,
+    tenkyuMonitor:options.rest&&options.rest.recordDraw?{performance:true,recordDraw:options.rest.recordDraw}:undefined,setGPSPower:()=>{},setUI:ui=>{if(ui)events.swipe=ui.swipe;},loadWidgets:()=>{},drawWidgets:()=>{},
     setLocked:()=>{},setBacklight:()=>{},isLCDOn:()=>options.lcdOn!==false,on:(n,f)=>events[n]=f,removeListener:()=>{},showLauncher:()=>{}};
   const context={g,Bangle:bangle,Date:Clock,require:n=>{assert(n==="Storage");return storage;},
     E:{on:(n,f)=>events[n]=f,removeListener:()=>{}},setTimeout:(f,ms)=>{timers.set(++nextId,{f,ms});return nextId;},
@@ -274,13 +275,17 @@ const wearBase=Math.floor(Date.parse("2026-11-11T12:00:00Z")/wearS)*wearS;
   const watch={on:(k,fn)=>handlers[k]=fn,removeListener(){},isCharging:()=>false};
   const storage={readJSON(){},writeJSON(){},list:()=>[],getFree:()=>1000000,
     open:()=>({getLength:()=>csv.length,write:data=>csv+=data})};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../orbitlab/monitor.js"),"utf8"),{
+    Bangle:watch,require:()=>storage,E:{on(){}},mode:"Full",Date:class extends Date{static now(){return now;}},
+    setInterval:()=>0
+  });
   const service=wearR.install(watch,storage,null,()=>now);
   now+=wearS-3000;
   handlers.accel({x:0,y:0,z:1});
   const start=now+1000;
   now+=3500;
   service.sync(now);
-  service.recordDraw("scheduled",start,now);
+  watch.tenkyuMonitor.recordDraw("scheduled",start,now);
   now+=500;handlers.accel({x:0,y:0,z:1});
   const lines=csv.trim().split("\n").map(line=>line.split(","));
   const fields=lines[0],row=lines.find(r=>r[1]==="saved");

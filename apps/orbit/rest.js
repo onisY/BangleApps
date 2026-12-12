@@ -605,167 +605,31 @@ function install(bangle,storage,events,clock,observe,hardware) {
     charging=false,chargePercent=0,lastOptical="";
   var HR_ID="orbitrest", generation=0, lastTempRequest=-Infinity, lastEpisode=-1, liveOff=false, lastEventTime=-1;
   hardware=hardware||bangle;
-  // Flush at the next received event. Actual bounds also describe short sessions.
-  var fields="raw used peak_calls wear_calcs sample_n sample_ms temp hr_start hr_ms light_ms save_n save_ms earth_n earth_ms moon_n moon_ms moon_geom graph_n graph_ms hist_bins new_bins sky_patch rest_patch full opening minute wear draw_ms max_draw_ms retries charge_changes backlight_ms unlocked_ms".split(" ");
-  var loadStats={},since=clock(),session=since,nextFlush=(Math.floor(since/SLOT_MS)+1)*SLOT_MS;
-  var loadFile,loadDay,hrSince,lightSince;
-  function resetLoad(){fields.forEach(function(k){loadStats[k]=0;});}
-  resetLoad();
-  function light(on,ms){
-    if(lightSince!==undefined)loadStats.light_ms+=Math.max(0,ms-lightSince);
-    lightSince=on?ms:undefined;
+  var monitor=bangle.tenkyuMonitor;
+  var metrics=monitor&&monitor.performance?monitor:undefined;
+  var loadStats=metrics&&metrics.stats;
+  var historyBlocked=false,listener;
+  function log(kind,value,ms){
+    if(observe)observe(kind,value,ms);
+    if(listener)listener.event(kind,value,ms);
   }
-  // Device events include changes requested by other apps and firmware.
-  var lit,unlocked,stateAt,latestC,latestAt,nextPoll=0;
-  var powerNames=["isGPSOn","isCompassOn","isHRMOn","isBarometerOn"];
-  var powerCounts=[],polls=0;
-  function state(name){
-    try{if(typeof bangle[name]==="function")return !!bangle[name]();}catch(e){}
+  function debugRow(event,d){
+    if(metrics)metrics.debug(event,d,lastStatus,lastOptical);
   }
-  function account(now){
-    var dt=Math.max(0,now-stateAt);
-    if(lit)loadStats.backlight_ms+=dt;
-    if(unlocked)loadStats.unlocked_ms+=dt;
-    stateAt=now;
-  }
-  function backlightChanged(on){account(clock());lit=!!on;}
-  function lockChanged(locked){account(clock());unlocked=!locked;}
-  function initPower(now){
-    stateAt=now;
-    lit=state("isBacklightOn");
-    var locked=state("isLocked");
-    unlocked=locked===undefined?undefined:!locked;
-    nextPoll=0;
-  }
-  function pollPower(now){
-    nextPoll=now+10000;
-    polls++;
-    for(var i=0;i<powerNames.length;i++){
-      var on=state(powerNames[i]);
-      if(on!==undefined)powerCounts[i]=(powerCounts[i]||0)+(+on);
-    }
-  }
-  function batteryMv(){
-    // Bangle.js 2 divider, nominal firmware calibration (not cell-specific).
-    try{
-      if(typeof D3!=="undefined"&&typeof analogRead==="function"){
-        var adc=0;
-        for(var i=0;i<4;i++)adc+=analogRead(D3);
-        if(adc>0&&isFinite(adc))return Math.round(adc*1050/0.3144);
-      }
-    }catch(e){}
-    return "";
-  }
-  function flushLoad(now,force){
-    if(!force&&now>=since&&now<nextFlush)return;
-    account(now);
-    if(settings&&settings.restDebug!==false&&storage.open&&now>since){
-      try{
-        var day=new Date(since).toISOString().slice(0,10).replace(/-/g,"");
-        var name="orbit-load-"+day+".v2.csv";
-        if(storage.getFree()>69632){
-          if(loadDay!==day||!loadFile){
-            var old=storage.list(/^orbit-load-/, {sf:true}).filter(function(n){return /^orbit-load-\d{8}(?:\.v2)?\.csv$/.test(n)&&n!==name;}).sort();
-            while(old.length>6)storage.open(old.shift(),"r").erase();
-            loadFile=storage.open(name,"a");loadDay=day;
-          }
-          if(hrSince!==undefined){loadStats.hr_ms+=Math.max(0,now-hrSince);hrSince=now;}
-          light(lightSince!==undefined,now);
-          var pct=events&&events.getBattery?events.getBattery():"";
-          var row=[since,now,session,"0.130",Math.max(3,Math.min(15,settings.skyMinutes|0||5)),+!!settings.restEco,+!!charging,pct];
-          if(lit===undefined)loadStats.backlight_ms="";
-          if(unlocked===undefined)loadStats.unlocked_ms="";
-          fields.forEach(function(k){row.push(loadStats[k]);});
-          row.push(batteryMv(),latestC,latestAt,polls);
-          for(var i=0;i<powerNames.length;i++)row.push(powerCounts[i]);
-          var header="start_ms,end_ms,session_ms,version,sky_min,eco,charging_end,battery_pct,"+fields.join(",")+
-            ",battery_mv_est,case_c,temp_ms,polls,gps_on_n,compass_on_n,hrm_on_n,baro_on_n";
-          loadFile.write((loadFile.getLength()?"":header+"\n")+row.join(",")+"\n");
-        }
-      }catch(e){loadFile=undefined;}
-    }
-    if(hrSince!==undefined)hrSince=now;
-    if(lightSince!==undefined)lightSince=now;
-    polls=0;powerCounts=[];
-    resetLoad();since=now;nextFlush=(Math.floor(now/SLOT_MS)+1)*SLOT_MS;
-  }
-  function log(kind,value,ms){if(observe)observe(kind,value,ms);}
   function measureTemperature(now,d){
     if(!d.allowTemp||now-lastTempRequest<(d.fastTemp?9500:d.motionEdge?60000:299500))return;
-    lastTempRequest=now;loadStats.temp++;
+    lastTempRequest=now;if(loadStats)loadStats.temp++;
     var ticket=generation;
     try{
       var p=caseTemperature(hardware,now);
       if(p)p.then(function(reading){
         var ms=clock();
         if(ticket===generation&&enabled&&!charging&&ms>=now&&ms-now<5000&&reading&&engine.temperature(reading.temperature,ms)){
-          latestC=reading.temperature;latestAt=ms;
+          if(monitor)monitor.temperature(reading.temperature,ms);
           log("temperature",reading.temperature,ms);
         }
       },function(){});
     }catch(e){/* No usable temperature: retain the previous wear state. */}
-  }
-  var debugFile,debugDay,debugBytes,debugProfile,debugStatus="Ready",historyBlocked=false;
-  var stats=[],rawAt=-1,pendingRow;
-  function metrics(bucket){
-    var i=bucket%2,m=stats[i];
-    if(!m||m.bucket!==bucket)m=stats[i]={bucket:bucket,scheduled:0,wear:0,drawMs:0,maxDraw:0,
-      gaps:0,gapMs:0,maxGap:0,overlap:0,sinceRaw:0};
-    return m;
-  }
-  function partition(start,end,visit){
-    var last=Math.floor(end/SLOT_MS),first=Math.max(last-1,Math.floor(start/SLOT_MS));
-    for(var b=first;b<=last;b++){
-      var span=Math.min(end,(b+1)*SLOT_MS)-Math.max(start,b*SLOT_MS);
-      if(span>0)visit(metrics(b),span);
-    }
-  }
-  function recordDraw(kind,start,end){
-    if(!enabled||settings.restDebug===false||end<start)return;
-    var m=metrics(Math.floor(start/SLOT_MS));
-    loadStats.draw_ms+=end-start;loadStats.max_draw_ms=Math.max(loadStats.max_draw_ms,end-start);
-    if(kind==="opening"||kind==="wear")loadStats[kind]++;
-    if(kind==="scheduled")m.scheduled++;
-    if(kind==="wear")m.wear++;
-    m.maxDraw=Math.max(m.maxDraw,end-start);
-    partition(start,end,function(row,span){row.drawMs+=span;if(rawAt>=0)row.sinceRaw+=span;});
-  }
-  function receive(now){
-    if(rawAt>=0&&now-rawAt>MAX_GAP_MS){
-      partition(rawAt,now,function(m,span){
-        m.gaps++;m.gapMs+=span;m.maxGap=Math.max(m.maxGap,now-rawAt);m.overlap+=m.sinceRaw;
-      });
-    }
-    if(stats[0])stats[0].sinceRaw=0;
-    if(stats[1])stats[1].sinceRaw=0;
-    rawAt=now;
-    if(pendingRow){debugRow(pendingRow.event,pendingRow.entry);pendingRow=undefined;}
-  }
-  function debugRow(event,d) {
-    if(!settings||settings.restDebug===false||!storage.open)return;
-    try{
-      var ms=clock(),utc=new Date(ms).toISOString(),day=utc.slice(0,10);
-      var name="orbit-debug-"+day.replace(/-/g,"")+".v3.csv";
-      if(!debugFile||day!==debugDay){
-        var names=storage.list(/^orbit-debug-/, {sf:true}).filter(function(n){
-          return /^orbit-debug-(?:\d{8}\.v3\.csv|\d{4}-\d{2}-\d{2}(?:\.v2\.c(?:sv)?|\.csv))$/.test(n)&&n!==name;
-        }).sort(function(a,b){return a.replace(/-/g,"")<b.replace(/-/g,"")?-1:1;});
-        while(names.length>2)storage.open(names.shift(),"r").erase();
-        debugFile=storage.open(name,"a");debugBytes=debugFile.getLength();debugDay=day;
-      }
-      var w=d&&d.window||{},bin=d||{},code=bin.result;
-      var values=[utc,event,"0.130",d?new Date(d.bucket*SLOT_MS).toISOString():"",
-        bin.coverageSec,bin.activityCoverageSec,bin.activity,bin.activity300,bin.peaks,
-        w.noiseG,w.driftG,w.stationary,w.shortStill,w.temperature,w.tempAt,w.tempRate,w.delta,
-        w.hrSeconds,w.goodSeconds,bin.confidence,bin.wearSeconds,w.state,w.reason,
-        code,code<=100?stageFor(code):"",bin.reason,lastStatus+(lastOptical?" / "+lastOptical:"")];
-      var m=d&&stats[d.bucket%2];if(!m||m.bucket!==d.bucket)m={};
-      var line=values.join(",")+","+debugProfile+","+[w.seconds,w.shortSeconds,bin.pausedSec,m.scheduled,m.wear,m.drawMs,m.maxDraw,m.gaps,m.gapMs,m.maxGap,m.overlap].join(",")+"\n";
-      if(!debugBytes)line="utc,event,version,bin_start_utc,coverage_s,activity_coverage_s,peak_sum_g,scaled_sum_g,peaks,noise_rms_g,pose_rms_g,still60,still10,case_c,temp_ms,rate_c_min,delta_c,hr_s,good_hr_s,max_conf_pct,off_s,window_state,window_reason,result_code,rest_level,result_reason,last_probe,peak_gate_g,T1,T2,T3,T4,T5,noise_limit_g,pose_limit_g,temp_limit_c,confidence_limit_pct,absent_ratio,probe_s,eco,wear_enabled,hold,valid_s60,valid_s10,paused_s,scheduled_full_count,wear_patch_count,draw_ms,max_draw_ms,raw_gap_count,raw_gap_ms,max_raw_gap_ms,draw_gap_overlap_ms\n"+line;
-      if(debugBytes+line.length>131072){debugStatus="Daily limit";return;}
-      if(storage.getFree()<69632){debugStatus="Low storage";return;}
-      debugFile.write(line);debugBytes+=line.length;debugStatus="Recording";
-    }catch(e){debugFile=undefined;debugStatus="Write failed";}
   }
   var recoveryFile="orbit.rest.recovered.json";
   function restoreDebugBins(){
@@ -813,24 +677,20 @@ function install(bangle,storage,events,clock,observe,hardware) {
   }
   function persist(entry){
     if(!engine)return;
-    var event="saved",started=clock();
+    var event="saved",started=metrics?clock():0;
     try{
       var h=engine.snapshot();
       if(historyBlocked)delete h.diag;
       if(storage.writeJSON(historyBlocked?recoveryFile:"orbit.rest.json",h)===false)event="history_write_failed";
     }catch(e){event="history_write_failed";}
-    loadStats.save_n++;loadStats.save_ms+=clock()-started;
-    if(entry)loadStats.new_bins++;
-    if(entry&&settings.restDebug!==false&&rawAt<(entry.bucket+1)*SLOT_MS){
-      if(pendingRow)debugRow(pendingRow.event,pendingRow.entry);
-      pendingRow={event:event,entry:entry};
-    }else if(entry||event!=="saved")debugRow(event,entry);
+    if(metrics)metrics.saved(event,entry,clock()-started,lastStatus,lastOptical);
+    if(listener&&entry)listener.result({diag:[entry]});
   }
   function battery(){try{return batteryPercent(events&&events.getBattery?events.getBattery():chargePercent);}catch(e){return 0;}}
   function isCharging(){try{return !!bangle.isCharging();}catch(e){return false;}}
   function stopProbe() {
     if(timer!==undefined){clearTimeout(timer);timer=undefined;}
-    if(hrSince!==undefined){loadStats.hr_ms+=Math.max(0,clock()-hrSince);hrSince=undefined;}
+    if(monitor)monitor.probe(false,clock());
     if(probe&&probe.ownsPower)try{bangle.setHRMPower(0,HR_ID);}catch(e){}
     probe=undefined;
   }
@@ -899,7 +759,8 @@ function install(bangle,storage,events,clock,observe,hardware) {
     // Reference-counted ID keeps the LED powered if another user finishes early.
     try{
       if(bangle.setHRMPower(1,HR_ID)===false)throw new Error("HRM unavailable");
-      hrSince=now;loadStats.hr_start++;engine.setWearError(false);log("hr_error",0,now);
+      if(monitor)monitor.probe(true,now);
+      engine.setWearError(false);log("hr_error",0,now);
     }catch(e){
       stopProbe();engine.setWearError(true);log("hr_error",1,now);failures++;
       lastStatus="Power error";nextProbeAt=now+(failures===1?60000:900000);return;
@@ -911,29 +772,18 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var now=clock();
     if(now+1000<lastEventTime){
       generation++;stopProbe();lastTempRequest=-Infinity;lastEpisode=-1;
-      nextPoll=nextProbeAt=nextSample=nextControl=nextBattery=0;
+      nextProbeAt=nextSample=nextControl=nextBattery=0;
     }
     lastEventTime=now;
-    if(settings.restDebug!==false){
-      if(now>=nextFlush||now<since)flushLoad(now,false);
-      loadStats.raw++;
-      receive(now);
-      if(now>=nextPoll)pollPower(now);}
+    if(metrics)metrics.receive(now);
     if(settings.restEco){
       if(now<nextSample)return;
       nextSample=nextSample&&now-nextSample<=200?nextSample+200:now+200;
     }
     if(now>=nextBattery){nextBattery=now+60000;if(isCharging()!==charging)onCharging(isCharging());}
     if(charging){engine.sync(now);return;}
-    if(settings.restDebug!==false&&++loadStats.used%127===64&&now<nextControl){
-      // Exclude boundary saves and ten-second wear evaluations from normal samples.
-      var before=loadStats.save_n,started=clock();
-      engine.sample(a,now);
-      if(before===loadStats.save_n){
-        loadStats.sample_ms+=clock()-started;
-        loadStats.sample_n++;
-      }
-    }else engine.sample(a,now);
+    if(metrics)metrics.sample(engine,a,now,nextControl);
+    else engine.sample(a,now);
     if(now<nextControl)return;
     nextControl=(Math.floor(now/10000)+1)*10000;
     var d=verdict(now);
@@ -963,12 +813,12 @@ function install(bangle,storage,events,clock,observe,hardware) {
     chargeTimer=undefined;
     if(!enabled||!charging)return;
     if(!isCharging()){onCharging(false);return;}
-    flushLoad(clock(),false);chargePercent=battery();engine.setCharging(true,chargePercent,clock());engine.sync(clock());
+    chargePercent=battery();engine.setCharging(true,chargePercent,clock());engine.sync(clock());
     chargeTimer=setTimeout(chargeTick,60000);
   }
   function onCharging(v) {
     if(!enabled)return;
-    var was=charging;if(!!v!==was)loadStats.charge_changes++;
+    var was=charging;
     engine.sync(clock());charging=!!v;stopProbe();stopCharge();
     generation++;lastTempRequest=-Infinity;lastEpisode=-1;liveOff=false;
     failures=0;nextProbeAt=clock();chargePercent=battery();
@@ -980,31 +830,17 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var original=storage.readJSON("orbit.json",1)||{};
     var s=migrateSettings(Object.assign({},original,input||{})),newKey=JSON.stringify(restProfile(s)),on=s.restEnabled!==false;
     if(original.restAlgorithmVersion!==4||original.restScaleVersion!==6||original.restPowerVersion!==1)try{storage.writeJSON("orbit.json",s);}catch(e){}
-    if(enabled===on&&key===newKey&&settings&&settings.restDebug===s.restDebug){if(settings){settings.restDebug=s.restDebug;settings.skyMinutes=s.skyMinutes;}return;}
+    if(monitor)monitor.configure(s,metrics?JSON.parse(newKey):undefined);
+    if(enabled===on&&key===newKey)return;
     generation++;stopProbe();stopCharge();
     if(enabled){bangle.removeListener("accel",onAccel);bangle.removeListener("HRM",onHRM);bangle.removeListener("charging",onCharging);persist();}
-    var changeAt=clock();
-    if(enabled){
-      flushLoad(changeAt,true);
-      bangle.removeListener("backlight",backlightChanged);
-      bangle.removeListener("lock",lockChanged);
-    }
-    since=changeAt;nextFlush=(Math.floor(since/SLOT_MS)+1)*SLOT_MS;
-    initPower(changeAt);
-    if(on&&s.restDebug!==false){
-      bangle.on("backlight",backlightChanged);
-      bangle.on("lock",lockChanged);
-    }
     enabled=on;key=newKey;settings=s;lastOptical="";
     settings.restWearEnabled=s.restWearEnabled!==false;
     settings.restProbeSeconds=limit(s.restProbeSeconds,30,60,30);
     nextProbeAt=clock();nextBattery=0;nextSample=0;nextControl=0;failures=0;charging=false;
     if(enabled) {
       var profile=JSON.parse(newKey);
-      debugProfile=[profile.restThreshold,profile.restActivityT1,profile.restActivityT2,profile.restActivityT3,
-        profile.restActivityT4,profile.restActivityT5,profile.restWearNoiseG,profile.restWearDriftG,profile.restTempDeltaC,
-        profile.restPulseConfidence,profile.restAbsentRatio,profile.restProbeSeconds,profile.restEco,profile.restWearEnabled,profile.restWearHold].join(",");
-      engine=create({loadStats:s.restDebug===false?undefined:loadStats,thresholdG:s.restThreshold,
+      engine=create({loadStats:loadStats,thresholdG:s.restThreshold,
         activityThresholds:[s.restActivityT1,s.restActivityT2,s.restActivityT3,s.restActivityT4,s.restActivityT5],
         activityScale:s.restEco?1.65:1,wearThresholdG:s.restWearThreshold,wearEnabled:s.restWearEnabled,
         holdEnabled:s.restWearHold!==false,wearProfile:s,nowMs:clock(),
@@ -1013,21 +849,21 @@ function install(bangle,storage,events,clock,observe,hardware) {
       onCharging(isCharging());
     }else engine=undefined;
   }
-  var api={loadStats:function(){return enabled&&settings.restDebug!==false?loadStats:undefined;},light:light,recordDraw:recordDraw,configure:configure,save:persist,isEnabled:function(){return enabled;},
+  var api={
+    subscribe:function(value){listener=value;},
+    profile:function(){return JSON.parse(key);},
+    configure:configure,save:persist,isEnabled:function(){return enabled;},
     draw:function(g,map){draw(g,engine,map);},getEngine:function(){return engine;},
     isProbing:function(){return !!probe;},sync:function(ms){if(engine)engine.sync(ms);},
     getDiagnostics:function(){
       var d=engine?engine.getDiagnostics():{disabled:true};
       if(engine)d.window=engine.getWear(clock());
-      d.debugStatus=settings&&settings.restDebug===false?"Off":debugStatus;d.charging=charging;d.chargePercent=chargePercent;d.probeCount=probeCount;
+      d.debugStatus=monitor?monitor.status():"Off";d.charging=charging;d.chargePercent=chargePercent;d.probeCount=probeCount;
       d.lastProbeStatus=lastStatus;d.lastOptical=lastOptical;d.lastProbeAt=lastAt;d.sharedPulseCount=0;return d;
     }};
   bangle.orbitRest=api;
   if(events)events.on("kill",function(){
-    if(pendingRow){debugRow(pendingRow.event,pendingRow.entry);pendingRow=undefined;}
-    generation++;stopProbe();stopCharge();persist();flushLoad(clock(),true);enabled=false;
-    bangle.removeListener("backlight",backlightChanged);
-    bangle.removeListener("lock",lockChanged);
+    generation++;stopProbe();stopCharge();persist();enabled=false;
     bangle.removeListener("accel",onAccel);bangle.removeListener("HRM",onHRM);bangle.removeListener("charging",onCharging);
   });
   configure(storage.readJSON("orbit.json",1)||{});

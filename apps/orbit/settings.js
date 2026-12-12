@@ -2,7 +2,7 @@
 (function(back){
   var Storage=require("Storage");
   // Read-only version display: title is not a selectable button.
-  var VERSION="0.130";
+  var VERSION="0.131";
   var REST_THRESHOLDS=[0.001,0.003,0.009,0.027,0.081,0.243,0.729];
   var REST_ACTIVITY_DEFAULTS=[0.1,3,60,200,500];
   // Bangle.js 2 has a 3-bit colour screen (8 actual dial colours).
@@ -835,7 +835,7 @@
     }
     var m={"":{title:"Last check"},"< Back":function(){restMenu(s);}};
     if(!last)m["Status"]=readOnly("No 5-min bin");
-    m["Debug CSV"]=readOnly(d&&d.debugStatus||"--");
+    m["Monitor"]=readOnly(d&&d.debugStatus||"--");
     m["Result"]=readOnly(!last?"--":last.result>=101&&last.result<=201?
       "Charge "+(last.result-101)+"%":last.result===254?"Unworn":
       last.result===253?"HRM failed":
@@ -871,49 +871,6 @@
     if(last&&typeof last.activity300==="number"&&isFinite(last.activity300))
       m["Raw sum"]=readOnly(isFinite(last.activity)?last.activity.toFixed(3)+" g":"--");
     m["Data"]=readOnly(last?last.coverageSec+" s":"--");
-    E.showMenu(m);
-  }
-  function showRenderDiagnostics(s){
-    var p=Bangle.orbitPerf||{full:{},staged:{},restParts:{}};
-    function row(v){return {value:0,min:0,max:0,
-      format:function(){return v===undefined?"--":String(v)+" ms";}};}
-    var m={"":{title:"Draw timing"},"< Back":function(){restMenu(s);}};
-    if(!p)m["Status"]=row("Not measured");
-    else{
-      var f=p.full||{},q=p.staged||{};
-      m["Full total"]=row(f.total);
-      m["Full Earth"]=row(f.earth);
-      m["Full Moon"]=row(f.moon);
-      m["Full Dial"]=row(f.dial);
-      m["Full Rest"]=row(f.rest);
-      var z=p.restParts||{};
-      // High-frequency diagnostic timers are disabled for performance.
-      m["Rest detail"]={value:0,min:0,max:0,format:function(){return "Off";}};
-      m["Rest bars"]={value:0,min:0,max:0,format:function(){return String(z.bars||0);}};
-      m["Saved full"]={value:0,min:0,max:0,format:function(){
-        var c=Storage.readJSON("orbit.perfdiag.json",1);
-        return c&&typeof c.fullRest==="number"?Math.round(c.fullRest)+" ms":"--";}};
-      m["No lines"]={value:0,min:0,max:0,format:function(){
-        var c=Storage.readJSON("orbit.perfdiag.json",1);return c&&typeof c.noLines==="number"?Math.round(c.noLines)+" ms":"--";}};
-      var names=[["Visit only","visit"],["Classify","classify"],
-        ["Geometry","geometry"],["Daylight","daylight"]];
-      names.forEach(function(pair){
-        m[pair[0]]={value:0,min:0,max:0,format:function(){
-          var c=Storage.readJSON("orbit.perfdiag.json",1);
-          return c&&typeof c[pair[1]]==="number"?
-            Math.round(c[pair[1]])+" ms":"--";}};
-      });
-      m["Run staged test"]=function(){
-        Storage.erase("orbit.perfdiag.json");
-        Storage.write("orbit.perfrequest","1");
-        E.showAlert("Test queued. Return to tenkyu, then reopen Draw timing.", "Draw timing").then(function(){showRenderDiagnostics(s);});
-      };
-      m["Stage total"]=row(q.total);
-      m["Stage Earth"]=row(q.earth);
-      m["Stage Moon"]=row(q.moon);
-      m["Stage Dial"]=row(q.dial);
-      m["Stage Rest"]=row(q.rest);
-    }
     E.showMenu(m);
   }
   function activityDigitMenu(s,k){
@@ -981,9 +938,7 @@
         var cfg=re.restProfile(s,p);Object.keys(cfg).forEach(function(k){s[k]=cfg[k];});
         applyRest(s);E.showAlert("Profile imported","tenkyu").then(function(){restMenu(s);});
       },
-      "Debug CSV":{value:s.restDebug!==false,onchange:function(v){s.restDebug=!!v;applyRest(s);}},
-      "Last check":function(){showRestDiagnostics(s);},
-      "Draw timing":function(){showRenderDiagnostics(s);}
+      "Last check":function(){showRestDiagnostics(s);}
     });
   }
 

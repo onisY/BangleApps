@@ -2,14 +2,70 @@
 <html lang="ja">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>tenkyu Rest Lab グラフ</title>
+<title>tenkyu Monitor</title>
 <style>
 body{font-family:system-ui,sans-serif;margin:1rem auto;padding:0 .75rem;max-width:75rem;color:#182230}
 label{display:block;margin:.7rem 0} canvas{width:100%;height:auto;display:block}
 table{border-collapse:collapse;font-size:.85rem} th,td{border-bottom:1px solid #d4dce5;padding:.4rem;text-align:left;white-space:nowrap}
 .panel{overflow:auto} #status{white-space:pre-wrap}
 </style>
-<h1>tenkyu Rest Lab グラフ</h1>
+<h1>tenkyu Monitor</h1>
+<label>電池・負荷 CSV（orbitmon-*.csv） <input type="file" id="power" multiple accept=".csv"></label>
+<p id="summary" aria-live="polite"></p>
+<canvas id="trend" width="1120" height="380" hidden></canvas>
+<script>
+document.getElementById("power").onchange=async function(){
+  const chart=document.getElementById("trend"), message=document.getElementById("summary");
+  chart.hidden=true;
+  try{
+    const points=[];
+    for(const file of this.files){
+      const [header,...lines]=(await file.text()).trim().split(/\r?\n/);
+      const names=header.split(",");
+      if(!names.includes("battery_mv_est")||!names.includes("end_ms"))throw Error();
+      for(const line of lines){
+        const cells=line.split(",");
+        if(cells.length!==names.length)continue;
+        const value=key=>Number(cells[names.indexOf(key)]||NaN);
+        const time=value("end_ms");
+        if(Number.isFinite(time))points.push({time,pct:value("battery_pct"),mv:value("battery_mv_est"),temp:value("case_c"),charging:cells[names.indexOf("charging_end")]==="1"});
+      }
+    }
+    points.sort((a,b)=>a.time-b.time);
+    if(!points.length)throw Error();
+    const first=points[0].time,last=points[points.length-1].time;
+    message.textContent=points.length+" 区間　"+new Date(first).toLocaleString()+" ～ "+new Date(last).toLocaleString()+"　赤帯は充電中の観測";
+    const g=chart.getContext("2d");
+    chart.hidden=false;
+    g.fillStyle="white";g.fillRect(0,0,1120,380);g.font="16px sans-serif";
+    const x=t=>125+960*(t-first)/Math.max(1,last-first);
+    for(const p of points)if(p.charging){g.fillStyle="#ffe4de";g.fillRect(x(p.time)-2,6,4,350);}
+    [["pct","残量 %","#006857"],["mv","電圧 mV","#19539b"],["temp","温度 ℃","#945700"]].forEach(([key,label,color],i)=>{
+      const data=points.map(p=>p[key]).filter(Number.isFinite);
+      const top=12+i*118;
+      g.fillStyle=color;g.fillText(label,5,top+52);
+      if(!data.length){g.fillText("未計測",130,top+52);return;}
+      const low=Math.floor(Math.min(...data)),high=Math.max(low+1,Math.ceil(Math.max(...data)));
+      g.fillText(String(high),74,top+12);g.fillText(String(low),74,top+98);
+      g.strokeStyle="#d7dfe6";g.strokeRect(125,top,960,96);
+      let prev;
+      g.strokeStyle=color;g.lineWidth=2;
+      for(const p of points){
+        if(!Number.isFinite(p[key])){prev=undefined;continue;}
+        const y=top+96*(high-p[key])/(high-low);
+        if(prev&&p.time-prev.time<610000){g.beginPath();g.moveTo(x(prev.time),prev.y);g.lineTo(x(p.time),y);g.stroke();}
+        g.fillRect(x(p.time)-1.5,y-1.5,3,3);prev={time:p.time,y};
+      }
+    });
+    g.fillStyle="#28384a";
+    for(let i=0;i<=4;i++){
+      const t=first+(last-first)*i/4;
+      g.fillText(new Date(t).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}),85+i*240,375);
+    }
+  }catch(err){message.textContent="orbitmon-*.csv を選択してください。";}
+};
+</script>
+<h2>Rest Lab グラフ</h2>
 <label>センサー CSV（-raw.csv） <input id="raw" type="file" accept=".csv"></label>
 <label>判定 CSV（-out.csv） <input id="out" type="file" accept=".csv"></label>
 <p>安静度：5＝夜の睡眠相当、4＝居眠り・腕を机に置く、3＝集中したデスクワーク、2＝日常生活活動、1＝歩行・階段、0＝走行・運動。睡眠状態の確定判定ではありません。</p>

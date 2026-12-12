@@ -1,4 +1,4 @@
-/* tenkyu 0.130 (orbit storage) */
+/* tenkyu 0.131 (orbit storage) */
 (function(){
   var W=g.getWidth(),H=g.getHeight();
   var Storage=require("Storage"),CFGFILE="orbit.json";
@@ -95,11 +95,13 @@
   var perf={full:{},staged:{},restParts:{},count:0};
   Bangle.orbitPerf=perf;
   function timed(target,key,fn){
+    if(!loadMetrics())return fn();
     var start=Date.now(),out=fn(),dt=Date.now()-start;
     target[key]=dt;
     return out;
   }
   function endPerf(target,start){
+    if(!loadMetrics())return;
     target.total=Date.now()-start;
     target.updated=Date.now();
   }
@@ -606,10 +608,10 @@
   }
 
   function loadMetrics(){
-    var r=Bangle.orbitRest;return r&&r.loadStats&&r.loadStats();
+    var r=Bangle.tenkyuMonitor;return r&&r.performance?r.stats:undefined;
   }
   function noteLight(on){
-    var r=Bangle.orbitRest;if(r&&r.light)r.light(on,Date.now());
+    var r=Bangle.tenkyuMonitor;if(r&&r.light)r.light(on,Date.now());
   }
   function drawEarth(sol){
     var m=loadMetrics();
@@ -995,7 +997,8 @@
     liveTip=[x,y,x2,y2];liveVisible=visible;
   }
   function recordDraw(kind,start){
-    if(restService&&restService.recordDraw)restService.recordDraw(kind,start,Date.now());
+    var r=Bangle.tenkyuMonitor;
+    if(r&&r.performance)r.recordDraw(kind,start,Date.now());
   }
   function paintTips(first){
 
@@ -1062,26 +1065,13 @@
       maxHeightPx:REST_MAX_HEIGHT,cx:EARTHX,cy:EARTHY,south:VIEW_SOUTH,
       currentAngleRad:SUNANG+(VIEW_SOUTH?sol.ha:-sol.ha),
       dayBuckets:prepareRestDayBuckets(now),perf:perf.restParts};
-    var request=Storage.read("orbit.perfrequest");
+    var request=loadMetrics()&&Storage.read("orbit.perfrequest");
     if(!request){
       restService.draw(g,args);
       var m=loadMetrics();if(m)m.hist_bins+=args.perf.historyBins||0;
       return;
     }
-    Storage.erase("orbit.perfrequest");
-    // Staged diagnostic; only the last pass writes pixels.
-    var blank={setColor:function(){},drawLine:function(){},setPixel:function(){}};
-    var times=[],i,t;
-    for(i=0;i<=5;i++){
-      args.diagnosticStage=i;
-      t=Date.now();
-      restService.draw(i===5?g:blank,args);
-      times.push(Date.now()-t);
-    }
-    Storage.writeJSON("orbit.perfdiag.json",{
-      visit:times[0],classify:times[1],geometry:times[2],
-      daylight:times[3],noLines:times[4],fullRest:times[5],
-      bars:perf.restParts.bars,at:Date.now()});
+    Bangle.tenkyuMonitor.staged(restService,g,args);
   }
 
   function paintHeader(){

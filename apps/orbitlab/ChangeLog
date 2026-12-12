@@ -9,3 +9,4 @@
 0.09: Synchronise the shared recorder; lab sessions keep their own output.
 0.10: Record and replay optical no-contact evidence for tenkyu 0.120.
 0.11: Match tenkyu 0.121 sampling and preserve older recording replay.
+0.12: tenkyu Monitor with optional background power and performance logging and timed Rest Lab sessions.

@@ -5,6 +5,11 @@
 (function(){
   var storage=require("Storage"),s=storage.readJSON("orbit.json",1)||{};
   if(s.restEnabled===false||Bangle.orbitRest)return;
+  // Boot order may vary. The optional monitor must precede the recorder.
+  if(!Bangle.tenkyuMonitor){
+    var boot=storage.read("orbitlab.boot.js");
+    if(boot)try{(new Function(boot))();}catch(e){Bangle.orbitMonitorError=String(e);}
+  }
   var source=storage.read("orbit.rest");
   if(!source)return;
   try{

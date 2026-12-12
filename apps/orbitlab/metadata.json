@@ -1,10 +1,10 @@
 {
   "id": "orbitlab",
-  "name": "tenkyu Rest Lab",
-  "shortName": "Rest Lab",
-  "version": "0.11",
+  "name": "tenkyu Monitor",
+  "shortName": "Monitor",
+  "version": "0.12",
   "author": "onisY",
-  "description": "Record acceleration, case temperature, pulse confidence and tenkyu wear decisions for local graphing.",
+  "description": "Background power and performance monitoring with timed Rest Lab captures and local CSV export.",
   "icon": "app.png",
   "tags": "tools",
   "supports": [
@@ -24,12 +24,28 @@
       "name": "orbitlab.img",
       "url": "app-icon.js",
       "evaluate": true
+    },
+    {
+      "name": "orbitlab.boot.js",
+      "url": "boot.js"
+    },
+    {
+      "name": "orbitlab.monitor",
+      "url": "monitor.js"
     }
   ],
   "data": [
     {
       "wildcard": "orbitlab-*.csv",
       "storageFile": true
+    },
+    {
+      "name": "orbitlab.json"
+    },
+    {
+      "wildcard": "orbitmon-*.csv",
+      "storageFile": true
     }
-  ]
+  ],
+  "interface": "interface.html"
 }

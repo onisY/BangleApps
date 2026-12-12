@@ -2,15 +2,110 @@
   var Storage = require("Storage");
   var PROFILE = "orbit.restcfg.json";
   var LAB_ID = "orbitlab";
-  var engine = {};
-  (new Function("exports", Storage.read("orbitlab.rest")))(engine);
-  var continuous = true, minutes = 30, session;
+  var engine,continuous=false,minutes=30,session;
+  var modes=["Off","Eco","Power","Performance","Full"];
+  var mode=Math.max(0,modes.indexOf((Storage.readJSON("orbitlab.json",1)||{}).mode));
+  function showRenderDiagnostics(s){
+    var p=Bangle.orbitPerf||{full:{},staged:{},restParts:{}};
+    function row(v){return {value:0,min:0,max:0,
+      format:function(){return v===undefined?"--":String(v)+" ms";}};}
+    var m={"":{title:"Draw timing"},"< Back":function(){menu();}};
+    if(!p)m["Status"]=row("Not measured");
+    else{
+      var f=p.full||{},q=p.staged||{};
+      m["Full total"]=row(f.total);
+      m["Full Earth"]=row(f.earth);
+      m["Full Moon"]=row(f.moon);
+      m["Full Dial"]=row(f.dial);
+      m["Full Rest"]=row(f.rest);
+      var z=p.restParts||{};
+      // High-frequency diagnostic timers are disabled for performance.
+      m["Rest detail"]={value:0,min:0,max:0,format:function(){return "Off";}};
+      m["Rest bars"]={value:0,min:0,max:0,format:function(){return String(z.bars||0);}};
+      m["Saved full"]={value:0,min:0,max:0,format:function(){
+        var c=Storage.readJSON("orbit.perfdiag.json",1);
+        return c&&typeof c.fullRest==="number"?Math.round(c.fullRest)+" ms":"--";}};
+      m["No lines"]={value:0,min:0,max:0,format:function(){
+        var c=Storage.readJSON("orbit.perfdiag.json",1);return c&&typeof c.noLines==="number"?Math.round(c.noLines)+" ms":"--";}};
+      var names=[["Visit only","visit"],["Classify","classify"],
+        ["Geometry","geometry"],["Daylight","daylight"]];
+      names.forEach(function(pair){
+        m[pair[0]]={value:0,min:0,max:0,format:function(){
+          var c=Storage.readJSON("orbit.perfdiag.json",1);
+          return c&&typeof c[pair[1]]==="number"?
+            Math.round(c[pair[1]])+" ms":"--";}};
+      });
+      m["Run staged test"]=function(){
+        if(!Bangle.tenkyuMonitor||!Bangle.tenkyuMonitor.performance){E.showAlert("Apply Performance or Full first").then(menu);return;}
+        Storage.erase("orbit.perfdiag.json");
+        Storage.write("orbit.perfrequest","1");
+        E.showAlert("Test queued. Return to tenkyu, then reopen Draw timing.", "Draw timing").then(function(){showRenderDiagnostics(s);});
+      };
+      m["Stage total"]=row(q.total);
+      m["Stage Earth"]=row(q.earth);
+      m["Stage Moon"]=row(q.moon);
+      m["Stage Dial"]=row(q.dial);
+      m["Stage Rest"]=row(q.rest);
+    }
+    E.showMenu(m);
+  }
+  function menu(){
+    var active=Bangle.tenkyuMonitor;
+    E.showMenu({
+      "":{title:"tenkyu Monitor"},
+      "< Back":function(){load();},
+      "Background":{value:mode,min:0,max:modes.length-1,format:function(i){return modes[i];},
+        onchange:function(i){mode=i;}},
+      "Apply & exit":function(){
+        if(Storage.writeJSON("orbitlab.json",{mode:modes[mode]})===false){
+          E.showAlert("Write failed").then(menu);return;
+        }
+        load();
+      },
+      "Rest Lab":labMenu,
+      "Draw timing":showRenderDiagnostics,
+      "Delete log":function(){logs(0);},
+      "Status":function(){
+        E.showAlert(Bangle.orbitMonitorError||(active?active.status():"Off"),"Background").then(menu);
+      }
+    });
+  }
+  function logs(page){
+    var names=Storage.list(/^orbit(mon-|lab-|-(debug|load)-)/,{sf:true}).filter(function(name){
+      return /^orbitmon-\d{8}\.csv$/.test(name)||
+        /^orbitlab-[a-z0-9]+-(raw|out|cmp)\.csv$/.test(name)||
+        /^orbit-(load|debug)-\d{8}(\.v[23])?\.csv$/.test(name);
+    }).sort().reverse();
+    var m={"":{title:"Delete log"},"< Back":menu};
+    if(!names.length){E.showAlert("No logs").then(menu);return;}
+    names.slice(page*6,page*6+6).forEach(function(name){
+      m[name.replace(/^orbit/,"").replace(/\.csv$/,"")]=function(){
+        if(Bangle.tenkyuMonitor){
+          E.showAlert("Apply Off first").then(menu);return;
+        }
+        E.showPrompt("Delete "+name+"?").then(function(yes){
+          if(yes)Storage.open(name,"r").erase();
+          logs(yes?0:page);
+        });
+      };
+    });
+    if(page)m["Previous"]=function(){logs(page-1);};
+    if((page+1)*6<names.length)m["Next"]=function(){logs(page+1);};
+    E.showMenu(m);
+  }
+  function labMenu(){
+    if(!engine){
+      engine={};
+      (new Function("exports",Storage.read("orbitlab.rest")))(engine);
+    }
+    recordingMenu();
+  }
   var config = Storage.readJSON("orbit.json",1) || {};
 
-  function menu() {
+  function recordingMenu() {
     E.showMenu({
       "": {title:"Rest Lab"},
-      "< Back": function () { load(); },
+      "< Back": menu,
       "HRM continuous": {value:continuous,onchange:function (v) { continuous=v; }},
       "Minutes": {value:minutes,min:10,max:120,step:5,onchange:function (v) { minutes=v; }},
       "Save test profile": function () {
@@ -37,6 +132,9 @@
     var settings=engine.restProfile(config,Storage.readJSON(PROFILE,1));
     session={end:t+minutes*60000};
     var active=session, listeners={}, service;
+    var shared=Bangle.orbitRest;
+    if(!shared||!shared.isEnabled()||!shared.subscribe||
+       JSON.stringify(shared.profile())!==JSON.stringify(settings))shared=undefined;
     function guardWrite(file,data) {
       if (!data || failed) return;
       try {
@@ -77,9 +175,10 @@
     }
     function onCharge(v) { sample("charging",v?1:0); receive("charging",v); }
     function writeResult(snapshot) {
+      if(!snapshot||!snapshot.diag)return;
       var list=snapshot.diag;
       var d=list[list.length-1];
-      if (!d || d.bucket<lastBucket) return;
+      if (!d || d.bucket<lastBucket || (d.bucket+1)*300000<=t) return;
       var row=[d.bucket*300000,(d.bucket+1)*300000,d.result,d.reason,d.coverageSec,
         d.driftG,d.activity,d.activity300,d.peaks,d.pulse,d.confidence,0,"",d.activityCoverageSec,d.pausedSec,d.window.temperature,d.window.tempRate,d.window.reason,d.window.tempAt].join(",")+"\n";
       if (row!==lastRow) {
@@ -111,12 +210,13 @@
       Bangle.removeListener("HRM",onHRM);
       Bangle.removeListener("charging",onCharge);
       E.removeListener("kill",onKill);
-      if (service) {
+      if (service && service.getEngine()) {
         service.sync(Date.now());
         var current=service.getEngine(), live=current.getLive(), diag=current.getDiagnostics();
         out+=[live.bucket*300000,Date.now(),255,"partial_unconfirmed",diag.coverageSec,diag.driftG,live.activity,"",live.peaks,diag.pulse,diag.confidence,1,live.level,diag.activityCoverageSec,diag.pausedSec,diag.window.temperature,diag.window.tempRate,diag.window.reason,diag.window.tempAt].join(",")+"\n";
         writeComparison(Date.now(),true);
-        service.configure({restEnabled:false});
+        if(shared)shared.subscribe(undefined);
+        else service.configure({restEnabled:false});
       }
       if (continuous) {
         try { Bangle.setHRMPower(0,LAB_ID); } catch(e) {}
@@ -137,9 +237,13 @@
     guardWrite(decisions,"start_ms,end_ms,result,reason,coverage_s,drift_g,raw_sum_g,peak_sum_g,peaks,pulse,confidence,partial,provisional_result,activity_coverage_s,paused_s,temperature_c,rate_c_min,wear_reason,temp_at_ms\n");
     guardWrite(comparison,"start_ms,end_ms,state,accel_seconds,noise_g,drift_rms_g,hr_seconds,good_seconds,good_ratio,partial,temperature_c,rate_c_min,reason,delta_c,temp_at_ms\n");
     if (failed || Storage.getFree()<131072) { stop("Low storage",true); return; }
-    // The engine uses the same reducer and probe scheduler as tenkyu.
-    // Keep its history and sensor power request separate from tenkyu's.
-    service=engine.install(device,storage,{on:function () {},getBattery:function () { return E.getBattery(); }},Date.now,sensorRecord,Bangle);
+    // A custom test profile needs its own reducer. Matching profiles share tenkyu.
+    if(shared){
+      service=shared;
+      shared.subscribe({event:sensorRecord,result:writeResult});
+    }else{
+      service=engine.install(device,storage,{on:function () {},getBattery:function () { return E.getBattery(); }},Date.now,sensorRecord,Bangle);
+    }
     Bangle.on("accel",onAccel);
     Bangle.on("HRM",onHRM);
     Bangle.on("charging",onCharge);

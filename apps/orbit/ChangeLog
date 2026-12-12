@@ -52,3 +52,4 @@ Pages rebuild after enabling Actions.
 0.128: Open municipalities directly and read seven records per page from flash.
 0.129: Restore the full initial-letter group when returning from country selection. Verified selection and stored coordinates for all 1,970 places.
 0.130: Log device backlight, unlock time, sensor states, voltage and temperature every five minutes. Separate routine acceleration timings from saves and reuse validated samples.
+0.131: Move diagnostic CSV collection into optional tenkyu Monitor and share live wear decisions with Rest Lab.
