@@ -10,7 +10,7 @@ table{border-collapse:collapse;font-size:.85rem} th,td{border-bottom:1px solid #
 .panel{overflow:auto} #status{white-space:pre-wrap}
 </style>
 <h1>tenkyu Monitor</h1>
-<label>電池・負荷 CSV（orbitmon-*.csv） <input type="file" id="power" multiple accept=".csv"></label>
+<label>電池・負荷 CSV または一括JSON <input type="file" id="power" multiple accept=".csv,.json"></label>
 <p id="summary" aria-live="polite"></p>
 <canvas id="trend" width="1120" height="380" hidden></canvas>
 <script>
@@ -18,8 +18,15 @@ document.getElementById("power").onchange=async function(){
   const chart=document.getElementById("trend"), message=document.getElementById("summary");
   chart.hidden=true;
   try{
-    const points=[];
-    for(const file of this.files){
+    const points=[],seen=new Set();let duplicates=0;
+    const sources=[];
+    for(const input of this.files){
+      if(!/\.json$/i.test(input.name)){sources.push(input);continue;}
+      const bundle=JSON.parse(await input.text());
+      if(bundle.format!=="tenkyu-1")throw Error();
+      for(const f of bundle.files)if(/^orbitmon-\d{8}(?:\.v2)?\.csv$/.test(f.name))sources.push({text:()=>f.csv});
+    }
+    for(const file of sources){
       const [header,...lines]=(await file.text()).trim().split(/\r?\n/);
       const names=header.split(",");
       if(!names.includes("battery_mv_est")||!names.includes("end_ms"))throw Error();
@@ -28,13 +35,15 @@ document.getElementById("power").onchange=async function(){
         if(cells.length!==names.length)continue;
         const value=key=>Number(cells[names.indexOf(key)]||NaN);
         const time=value("end_ms");
-        if(Number.isFinite(time))points.push({time,pct:value("battery_pct"),mv:value("battery_mv_est"),temp:value("case_c"),charging:cells[names.indexOf("charging_end")]==="1"});
+        if(seen.has(time)){duplicates++;continue;}seen.add(time);
+        if(Number.isFinite(time))points.push({time,pct:value("battery_pct"),mv:value("battery_mv_est"),temp:(value("temp_valid")===0||time-value("temp_ms")>300000)?NaN:value("case_c"),charging:cells[names.indexOf("charging_end")]==="1"});
       }
     }
     points.sort((a,b)=>a.time-b.time);
     if(!points.length)throw Error();
     const first=points[0].time,last=points[points.length-1].time;
-    message.textContent=points.length+" 区間　"+new Date(first).toLocaleString()+" ～ "+new Date(last).toLocaleString()+"　赤帯は充電中の観測";
+    const gaps=points.filter((p,i)=>i&&p.time-points[i-1].time>610000).length;
+    message.textContent="重複除外 "+duplicates+"件　10分10秒超の空白 "+gaps+"件　"+points.length+" 区間　"+new Date(first).toLocaleString()+" ～ "+new Date(last).toLocaleString()+"　赤帯は充電中の観測";
     const g=chart.getContext("2d");
     chart.hidden=false;
     g.fillStyle="white";g.fillRect(0,0,1120,380);g.font="16px sans-serif";
@@ -83,8 +92,8 @@ document.getElementById("power").onchange=async function(){
 const raw = document.getElementById("raw"), out = document.getElementById("out");
 const canvas = document.getElementById("plot"), status = document.getElementById("status");
 const table = document.getElementById("details"), ctx = canvas.getContext("2d");
-let sixScale=false;
-const stageOf=n=>sixScale?Math.max(0,Math.min(5,Math.round(n/20))):Math.floor(Math.min(99,n)/20)+1;
+let threeScale=false,sixScale=false;
+const stageOf=n=>threeScale?(n===0?0:n<60?1:2):sixScale?Math.max(0,Math.min(5,Math.round(n/20))):Math.floor(Math.min(99,n)/20)+1;
 const label = n => n===254?"非装着":n===253?"HRM失敗":n===255?"データ不足":
   n>=101&&n<=201?"充電 "+(n-101)+"%":"安静"+stageOf(n);
 const date = ms => new Date(ms).toLocaleTimeString("ja-JP");
@@ -114,7 +123,7 @@ async function redraw() {
     }
     profile.restWearNoiseG=+document.getElementById("noise").value;
     profile.restWearDriftG=+document.getElementById("drift").value;
-    sixScale=profile.restScaleVersion>=6;
+    threeScale=profile.restScaleVersion===7; sixScale=profile.restScaleVersion===6;
     profile.restTempDeltaC=+tempInput.value;
     // Files before Lab 0.06 used the acceleration/HR classifier at all hours.
     if(!thermal && profile.restSleepGuard===undefined)profile.restSleepGuard=false;
@@ -174,8 +183,8 @@ async function redraw() {
     axis(250,"心拍信頼度 [%]   点がない区間は心拍イベントなし",[0,50,100],hy);
     ctx.fillStyle="#7640a9";
     hrm.forEach(r=>ctx.fillRect(x(+r[0]),hy(+r[6]),2,2));
-    const sy=v=>500-v*17;
-    axis(390,"安静度・非装着    非装着＝青    HRM失敗＝赤    充電＝紫",[0,1,2,3,4,5],sy);
+    const sy=v=>500-v*(threeScale?42:17);
+    axis(390,"安静度・非装着    非装着＝青    HRM失敗＝赤    充電＝紫",threeScale?[0,1,2]:[0,1,2,3,4,5],sy);
     decisions.forEach(r=>{
       const v=+r[2], stage=stageOf(v);
       if(v===255)return;

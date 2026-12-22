@@ -121,8 +121,7 @@ function appHarness(enabled,iso,options={}){
   const firstFlush=log.findIndex(x=>x.op==="flip");
   assert(log.slice(0,firstFlush).some(x=>x.op==="drawString"&&/^\d{1,2}:\d{1,2}$/.test(x.args[0])));
   assert(!reads.includes("orbit.cal.js"));
-  assert(firstFlush>=0&&log.slice(0,firstFlush).some(x=>
-    x.op==="fillCircle"&&x.color===0xFFE0));
+  assert(firstFlush>=0&&log.findIndex(x=>x.op==="fillCircle"&&x.color===0xFFE0)>firstFlush,"Time must be visible before sun");
   assert(!reads.some(n=>n.startsWith("orbit.ecl")),
     "Opening frame must not wait for the eclipse engine");
   let stages=0;
@@ -370,16 +369,16 @@ const wearMenuFn=vm.runInNewContext(
 wearMenuFn(()=>{});
 wearMenus.at(-1)["Rest graph"]();
 wearMenus.at(-1)["Stage boundaries"]();
-const stage5Label=Object.keys(wearMenus.at(-1)).find(n=>n.startsWith("L5/4  "));
-wearMenus.at(-1)[stage5Label]();
-assert(wearMenus.at(-1)["Tenths"]);
-wearMenus.at(-1)["Tenths"].onchange(5);
-assert.strictEqual(wearConfig.restActivityT1,1.5);
+const boundaries=Object.keys(wearMenus.at(-1)).filter(k=>/^L[0-2]\//.test(k));
+assert.strictEqual(boundaries.length,2);
+assert(boundaries[0].startsWith("L2/1"));
+wearMenus.at(-1)[boundaries[0]]();
+wearMenus.at(-1).Ones.onchange(7);
 assert.deepStrictEqual([wearConfig.restActivityT2,wearConfig.restActivityT3,
-  wearConfig.restActivityT4],[2,6,18]);
+  wearConfig.restActivityT4],[2,7,18]);
 wearMenus.at(-1)["< Back"]();
-const stage4Label=Object.keys(wearMenus.at(-1)).find(n=>n.startsWith("L4/3  "));
-wearMenus.at(-1)[stage4Label]();
+assert(boundaries[1].startsWith("L1/0"));
+wearMenus.at(-1)[boundaries[1]]();
 assert(!wearMenus.at(-1)["Tenths"]);
 
 // The observer's independent day/night line must precede rest bars in both redraw paths.

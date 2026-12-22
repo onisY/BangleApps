@@ -2,7 +2,7 @@
 
 # tenkyu
 
-**tenkyu 0.112**
+**tenkyu 0.133**
 
 A clock app for Bangle.js 2 that lets you read the time, the phases of the Moon and related information from the relative positions of the Sun, Earth and Moon.
 
@@ -126,17 +126,11 @@ The approximate solar-position formulae are based on NOAA's **General Solar Posi
 
 ### 24-hour rest graph
 
-Every five minutes, a **five-stage rest bar** extends **outward from the lunar orbit**. There are 288 positions per 24 hours. Bars are **green by day and yellow by night**. The rest bars intentionally overwrite the Moon (foreground); the colored observer zenith line stops just inside the lunar orbit while the rest graph is enabled, so the observer line stays inside the rest graph. The red observer point stays visible inside the lunar orbit. Non-wear is marked by two adjacent white pixels at the stage-5 tip. Charging shows the red battery-level bar with the same white marker.
+Each of 288 five-minute bins shows rest or desk work (2, full height), daily movement (1, half height), or exercise (0, baseline). Unknown, charging and non-wear retain separate codes. Old levels 5–3, 2–1 and 0 display as 2, 1 and 0. Historical data has no peak timing and is not reclassified.
 
-The rest graph in **v0.068** uses all three accelerometer axes X/Y/Z, each with a first-order high-pass filter (time constant 1.6s, approximately 0.1Hz). Every sensor sample calculates the squared combined magnitude `q=X'²+Y'²+Z'²` and **first compares q with the squared Peak gate**. Only local peaks above the gate are accepted; for accepted peaks, the code computes `sqrt(q_peak) - gate` and sums these excess amplitudes for the entire five-minute interval. Subthreshold peaks are never accumulated and no per-sample square root is needed.
+With at least 270 seconds of valid input, the accumulated high-pass XYZ peak excess is normalized to five minutes (Eco factor 1.65). Peaks at least 0.08 g above the gate and no more than two seconds apart form a run. Exercise requires both a sum of at least 200 and a run of 30 seconds. Otherwise a sum of 60 or a run of 10 seconds means daily movement. Edit the two sums in Rest graph → Stage boundaries. Each bin starts a new run. These are provisional wrist-motion categories.
 
-Four ascending user-adjustable **Stage boundaries** convert the five-minute total A (units: g accumulated over peaks) into rest stages 5,4,3,2,1. Their initial values are **0.5 / 2 / 6 / 18 g**, intended as adjustable experimental starting values, not physiological calibration. The previous peak-count percentage method is no longer used for newly recorded bins. Set the noise gate via **Rest graph → Peak gate** (seven options 0.001–0.729g), stage boundaries via **Rest graph → Stage boundaries**, and 3D non-wear drift separately via **Non-wear → 3D drift**.
-
-For each five-minute interval, at least 270 seconds of valid XYZ coverage is required. Motion beyond the independent three-axis drift threshold produces a stage 1–5 bar irrespective of HRM. With no significant motion, an accepted pulse gives stage 5 and otherwise stage 0 (unworn); missing XYZ coverage means unknown (no bar). The green/day and yellow/night colors, 288-bin/24-hour graph, drawing order, HRM LED power savings and settings are preserved. Previously saved history retains its prior drawn stages; changing stage thresholds affects future records, not past bins.
-
-Previous behavior (v0.065) required pulse evidence for all rest bars.
-
-**Motion-first non-wear policy (v0.066):** first require 270 seconds of valid three-axis accelerometer coverage in the five-minute bin. If 3D vector drift is **above the selected threshold**, always draw the existing Z-peak-based **stage 1–5 bar regardless of heart-rate results**. If the drift is **at or below the threshold** (motionless), a valid detected heartbeat produces **stage 5**; an absent, failed, pending, or unavailable heartbeat produces **stage 0 (no bar)**. An insufficient accelerometer record is still unknown (no bar). This is the user-selected prioritization, not proof that the watch is truly off-wrist; e.g., an immobile sleeping wearer whose optical sensor cannot register a pulse will be shown as unworn. Probe results may update the last completed interval. In **Rest graph → Last check**, see the recent result, reason, HRM status, 3D drift and covered seconds. Historic recorded bars are not reclassified; they age out after 24 hours.
+The default 30-second wear probe has a 150-second minimum start interval. Longer probes use 300 seconds. This limits the clock's requests only. History writes retry once without optional details. Charging refreshes clip history to the battery marker where supported.
 
 ### Moon phase
 
@@ -247,7 +241,7 @@ onisY
 
 # tenkyu
 
-**tenkyu 0.112**
+**tenkyu 0.133**
 
 Bangle.js 2 用の、太陽・地球・月の位置関係から時刻、月の満ち欠け等を読み取る時計アプリです。
 
@@ -375,19 +369,17 @@ Place timeを使用しても、Bangle.js本体のタイムゾーン設定やDST�
 
 `solarPosition()` では fractional year、equation of time、solar declination、true solar time、hour angle、solar elevation / azimuth を求めています。
 
-### 24時間の安静度グラフ
+### 24時間の安静グラフ
 
-月の軌道から**外側に伸びる5段階の棒**で5分ごとの安静度を表します（24時間、288本）。**棒は月より手前に描画**し、赤い観測点はさらに前面に保持します。色は日の出～日の入りが緑、夜間が黄色です。
+5分ごとに最大288区間を表示します。2は安静・卓上作業（全長）、1は日常動作（半分）、0は運動中（基線上の点）です。非装着、充電、判定不能は別扱いです。旧履歴の5～3は2、2～1は1、0は0と表示します。過去の加速度ピークの時刻は復元できません。
 
-**v0.068 の安静グラフ計算方式**は、X・Y・Zの3軸それぞれに時定数約1.6秒（カットオフ約0.1Hz）のハイパスフィルターを適用します。各サンプルについて3軸合成加速度の二乗 `q=X'²+Y'²+Z'²` を計算し、**ピーク検出の前に `q ≥ Peak gate²` を判定**します。閾値以上の局所ピークだけ平方根を計算し、**（ピーク高さ−検出閾値）を5分間積算**します。閾値未満のピークの高さは積算しません。3軸を合成してからピークを検出するため、同じ動きの重複計数も避けられます。
+有効な観測が270秒以上あるとき、3軸加速度から低周波成分を除き、ピークが設定値を超えた分を積算して5分相当に補正します。Ecoでは従来どおり1.65倍します。ピークが設定値を0.08 g以上超え、間隔が2秒以内なら同じ連続動作とします。各5分枠内で最も長い連続時間を使います。
 
-安静度1〜5の境界4個は **Rest graph → Stage boundaries** で個別に調整できます。暫定初期値は積算値 **0.5 / 2 / 6 / 18 g** で、実機での較正が必要です。ピーク検出の閾値は **Rest graph → Peak gate**（0.001〜0.729g、7段階）、非装着判定用の3軸変動閾値は **Non-wear → 3D drift** で別々に変更できます。
+- 積算値200以上かつ連続30秒以上なら運動中。
+- それ以外で積算値60以上または連続10秒以上なら日常動作。
+- 残りは安静・卓上作業。
 
-5分間に270秒以上の有効な3軸データがあることを前提に、3軸変動があれば心拍と無関係に1〜5段階の棒を表示します。変動なしなら有効な心拍を検出した場合だけ5、そうでなければ非装着0とします。昼は緑、夜は黄色、24時間288本の履歴、バックグラウンド計測、月より手前で観測点より奥の描画順序を維持します。従来の履歴は以前の棒の長さのまま残ります。段階閾値の変更は変更後の記録に適用し、過去の棒は再計算しません。
-
-以前のv0.065は、動いていても心拍を検出できなければ棒を非表示としていました。
-
-**v0.066の判定優先順位：**5分間に270秒以上の有効な3軸加速度記録があれば、まず**3軸加速度ベクトルの変動**を設定閾値と比較します。**変動が閾値を超えたら、心拍検出の有無・失敗に関係なくZ軸ピークから安静度1～5を描画**します。**変動が閾値以下なら、心拍検出が確認された場合だけ安静度5**、心拍が未検出・計測失敗・未実施・未確定なら**非装着0（棒なし）**です。有効な加速度記録が270秒未満のときだけ判定不能（棒なし）にします。静止して眠っている装着者で心拍センサーが脈を検知できなかった場合にも0になる可能性があります。診断画面 **Rest graph → Last check** には判定結果と理由、心拍状態、3D変動量、有効データ時間を表示します。過去の棒は再判定しないため、24時間以内に順次入れ替わります。
+積算値の境界は Rest graph → Stage boundaries で変更できます。初期値は仮設定で、腕の動きからの推定です。装着確認の心拍測定は標準30秒で開始間隔を150秒以上、30秒超の設定では300秒以上とします。連続測定を使う別アプリには適用しません。
 
 ### 月相
 

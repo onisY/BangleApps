@@ -2,7 +2,7 @@
 (function(back){
   var Storage=require("Storage");
   // Read-only version display: title is not a selectable button.
-  var VERSION="0.131";
+  var VERSION="0.133";
   var REST_THRESHOLDS=[0.001,0.003,0.009,0.027,0.081,0.243,0.729];
   var REST_ACTIVITY_DEFAULTS=[0.1,3,60,200,500];
   // Bangle.js 2 has a 3-bit colour screen (8 actual dial colours).
@@ -839,7 +839,7 @@
     m["Result"]=readOnly(!last?"--":last.result>=101&&last.result<=201?
       "Charge "+(last.result-101)+"%":last.result===254?"Unworn":
       last.result===253?"HRM failed":
-      last.result===255?"Unknown":"Rest "+Math.max(0,Math.min(5,Math.round(last.result/20))));
+      last.result===255?"Unknown":"Rest "+(last.result===0?0:last.result<60?1:2));
     m["Reason"]=readOnly(last?(reasons[last.reason]||last.reason):"--");
     m["Pulse"]=readOnly(last?(hr[last.pulse]||"?"):"--");
     var win=d&&d.window;
@@ -875,7 +875,7 @@
   }
   function activityDigitMenu(s,k){
     var cuts=restActivityCuts(s),key="restActivityT"+(k+1),n=cuts[k];
-    var m={"":{title:"Boundary "+(k+1)},"< Back":function(){activityMenu(s);}};
+    var m={"":{title:k===2?"Daily sum":"Exercise sum"},"< Back":function(){activityMenu(s);}};
     (k===0?[100,10,1,0.1]:[100,10,1]).forEach(function(place){
       var label=place===100?"Hundreds":place===10?"Tens":
         place===1?"Ones":"Tenths";
@@ -904,8 +904,8 @@
     E.showMenu(m);
   }
   function levelGuide(s){
-    var guide={"":{title:"Rest 0-5"},"< Back":function(){restMenu(s);}};
-    ["Run / exercise","Walk / stairs","Daily activity","Focused desk work","Doze / arm on desk","Night sleep level"].forEach(function(name,i){
+    var guide={"":{title:"Rest 0-2"},"< Back":function(){restMenu(s);}};
+    ["Exercise","Daily activity","Rest / desk"].forEach(function(name,i){
       guide["Level "+i]={value:0,min:0,max:0,format:function(){return name;}};
     });
     E.showMenu(guide);
@@ -913,8 +913,8 @@
   function activityMenu(s){
     var cuts=restActivityCuts(s);
     var m={"":{title:"Rest levels"},"< Back":function(){restMenu(s);}};
-    for(var i=0;i<5;i++)(function(k){
-      m["L"+(5-k)+"/"+(4-k)+"  "+activityCutLabel(cuts[k],k)]=function(){
+    for(var i=2;i<4;i++)(function(k){
+      m["L"+(4-k)+"/"+(3-k)+"  "+activityCutLabel(cuts[k],k)]=function(){
         activityDigitMenu(s,k);
       };
     })(i);
