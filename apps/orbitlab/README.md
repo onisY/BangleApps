@@ -1,10 +1,10 @@
-# tenkyu Monitor 0.12
+# tenkyu Monitor 0.14
 
-Rest Lab 0.11 から同じ ID（orbitlab）で更新できます。tenkyu 0.131 は単独でも動作します。
+Rest Lab 0.11 から同じ ID（orbitlab）で更新できます。tenkyu 0.133 は単独でも動作します。
 過去の CSV は更新前に Backup で保存してください。
 
 時計の Monitor → Background でモードを選び、Apply & exit で保存して時計に戻ります。
-初期値は Off。旧 tenkyu の内部ログと重複しないよう、先に時計を 0.131 へ更新してください。
+初期値は Off。旧 tenkyu の内部ログと重複しないよう、先に時計を 0.133 へ更新してください。
 
 | モード | 監視内容 |
 |---|---|
@@ -14,7 +14,7 @@ Rest Lab 0.11 から同じ ID（orbitlab）で更新できます。tenkyu 0.131 
 | Performance | Power に加え、tenkyu の描画・加速度・保存処理を計測 |
 | Full | Performance に加え、安静判定と加速度の欠測を記録 |
 
-orbitmon-YYYYMMDD.csv は UTC 日付です。原則5分ごとに集計し、3行ごと・日付変更・アプリ終了時に書き込みます。
+orbitmon-YYYYMMDD.v2.csv は UTC 日付です。原則5分ごとに集計し、3行ごと・日付変更・アプリ終了時に書き込みます。
 電源断では未保存行が消えることがあります。直近7ファイルを保持します。Full の orbit-debug は直近3ファイルです。
 Rest Lab の生データ収集は全モードで手動開始です。Delete log は Off 適用後に対象を確認して削除します。
 
@@ -34,7 +34,7 @@ Performance / Full で Draw timing の段階別計測を予約できます。
 3. App LoaderのBackup ZIPから同じ計測回のraw/out CSVを取り出し、[グラフページ](https://onisy.github.io/BangleApps/apps/orbitlab/graph.html)で選択します。ファイルはブラウザ内で処理します。
 
 - raw CSVには、各加速度イベント、心拍イベント、充電状態、共通設定、気圧センサーの温度（`temperature_c`）を書き込みます。心拍測定の完了行には開始時刻を記録します。光学センサーが非接触を10秒以上離れて観測し、終了時まで続いた場合は `probe_off`、それ以外は `probe` です。`hr_error` は電源エラーの有無、`check` は時計の判定時刻と理由を記録します。
-- out CSVには5分ごとの安静度0〜5、非装着、充電の判定、理由、直近の温度、変化率、温度の観測時刻を保存します。最後の未完了枠は `partial_unconfirmed` です。
+- out CSVには5分ごとの安静度0〜2、非装着、充電の判定、理由、直近の温度、変化率、温度の観測時刻を保存します。最後の未完了枠は `partial_unconfirmed` です。
 - cmp CSVには約10秒ごとの状態、3軸の揺れと姿勢のRMS、心拍信頼度の集計、温度、符号付き変化率（℃/分）、基準傾向からのずれ（℃）、判定理由を保存します。
 
 グラフは同じ時間軸に加速度・心拍信頼度・安静度・装着状態・温度・変化率を表示します。揺れ、姿勢、温度の閾値を変えると、生データから装着状態を再計算します。上段の5分結果は時計が記録したものです。温度を記録していない旧版のCSVも旧版用の判定器で読み込めます。
@@ -42,3 +42,9 @@ Performance / Full で Draw timing の段階別計測を予約できます。
 HRM continuousをオフにすると、時計と同じ間欠測定を行います。オンにすると記録中はRest Labの心拍電源要求を維持します。記録終了時にはRest Labが確保した電源要求を解放します。tenkyuと同時に温度を要求した場合は進行中の測定を共有します。独立動作時の装着履歴は計測回ごとに開始します。
 
 **Save test profile** は `orbit.restcfg.json` を作成します。既存ファイルがある場合はその設定を使います。温度変化量の下限は `restTempDeltaC`（初期0.20℃）です。tenkyuでは **Rest graph → Import test profile** から同じ設定を取り込めます。[判定条件の詳細](../orbit/REST.md)
+
+## 診断データの取り出し
+
+アップローダーで tenkyu Monitor のデータ画面を開き、一覧取得を許可します。必要なファイルにチェックを入れ、今回の読み出しを許可します。1件はCSV、複数はJSONで端末に保存します。中止すると受信中のファイルを破棄します。外部への自動送信機能はありません。
+
+Performance と Full では、bin_id（UTCの5分枠番号）、result_code、rest_level、result_reason、run_ms（最長継続時間）、scaled_sum_g、観測時間、心拍判定窓の情報を追加します。充電中や温度が古い場合は temp_valid が0です。save_n は成功回数、save_fail は再試行しても失敗した回数です。hr_motion_stop、hr_condition_stop、hr_charge_stop、hr_complete はそれぞれ動作状態の変化、確認不要、充電イベント、測定完了の件数です。エラーや終了時の中断は含みません。

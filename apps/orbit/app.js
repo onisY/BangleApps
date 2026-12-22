@@ -1,4 +1,4 @@
-/* tenkyu 0.131 (orbit storage) */
+/* tenkyu 0.133 (orbit storage) */
 (function(){
   var W=g.getWidth(),H=g.getHeight();
   var Storage=require("Storage"),CFGFILE="orbit.json";
@@ -92,6 +92,7 @@
   var renderTimer,renderGeneration=0,earthCacheReady=false,moonCacheReady=false;
   // Volatile, low-overhead profiler: no flash writes and no extra redraws.
   // Date.now() has 1 ms resolution; values below 1 ms round to zero.
+  var faultSaved=false;
   var perf={full:{},staged:{},restParts:{},count:0};
   Bangle.orbitPerf=perf;
   function timed(target,key,fn){
@@ -458,11 +459,13 @@
     var bg=g.theme.bg,fg=g.theme.fg;
     g.setColor(bg).fillRect(gap[0],0,gap[1],23);
     g.setBgColor(bg).setFont("Vector",size).setFontAlign(-1,-1);
-    if(showDate){g.setColor(fg).drawString(date,x,y);x+=g.stringWidth(date+space);}
+    var dateX=x;
+    if(showDate)x+=g.stringWidth(date+space);
     if(showTime){
       TIMEBOX={x:x,y:0,w:gap[1]-x+1,h:24,size:size,tx:x,ty:y,align:-1};
       drawTimeOnly();
     }
+    if(showDate)g.setBgColor(bg).setColor(fg).drawString(date,dateX,y);
   }
 
   function screenGroup(pos,m){
@@ -965,17 +968,19 @@
       if(!manual){capturedDay=day;return;}
       name=stem+"-"+(++i)+".bmp";
     }
-    var bmp=g.asBMP();
+    try{
+      var bmp=g.asBMP();
     if(bmp&&Storage.getFree()>=bmp.length+65536&&Storage.write(name,bmp)!==false&&!manual)capturedDay=day;
+    }catch(e){fault("capture",e);}
   }
   function armMidnight(){
     var d=new Date();
     d=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1);
     midnightTimer=setTimeout(function(){
       if(killed)return;
+      armMidnight();
       if(mode==="tenkyu"&&!busy&&selectedDayOffset===0)drawBase();
       else if(!busy)try{saveFrame(false);}catch(e){perf.captureError=String(e);}
-      armMidnight();
     },Math.max(1,d.getTime()-Date.now()+25));
   }
   function queueTip(x,y){if((!patchRect||x>=patchRect[0]&&x<=patchRect[2]&&y>=patchRect[1]&&y<=patchRect[3])&&x>=0&&x<W&&y>=0&&y<H&&tipCount<tipPixels.length)tipPixels[tipCount++]=(y<<8)|x;}
@@ -998,7 +1003,7 @@
   }
   function recordDraw(kind,start){
     var r=Bangle.tenkyuMonitor;
-    if(r&&r.performance)r.recordDraw(kind,start,Date.now());
+    if(r&&r.performance)try{r.recordDraw(kind,start,Date.now());}catch(e){fault("monitor",e);}
   }
   function paintTips(first){
 
@@ -1048,7 +1053,7 @@
     restRetry=false;
     if(!restService)initRest();
     if(!restService){restRetry=true;return;}
-    try{drawRestHistory(sol);}catch(e){restRetry=true;perf.restError=String(e);}
+    try{drawRestHistory(sol);}catch(e){restRetry=true;fault("rest",e);perf.restError=String(e);}
   }
   function drawRestHistory(sol){
     var m=loadMetrics();
@@ -1058,7 +1063,7 @@
   }
   function drawRestHistoryContent(sol){
     var now=Date.now();
-    try{restService.sync(now);}catch(e){restRetry=true;perf.restSyncError=String(e);}
+    try{restService.sync(now);}catch(e){restRetry=true;fault("sync",e);perf.restSyncError=String(e);}
     if(!patchRect)tipCount=0;
     liveTip=tipBackground=undefined;
     var args={clip:patchRect,setLiveTip:setLiveTip,queueTip:queueTip,nowMs:now,radiusPx:MOONORBIT,
@@ -1079,7 +1084,26 @@
     try{Bangle.drawWidgets();}catch(e){perf.widgetError=String(e);}
     if(!widgetDrawWrapper||perf.widgetError)drawHeaderClock();
   }
+  // Keep only the first fault per clock session, even if error handling fails.
+  function fault(where,e){
+    if(faultSaved||!loadMetrics())return;
+    faultSaved=true;
+    try{
+      var info={at:Date.now(),stage:where,error:String(e).slice(0,96),
+        free:process.memory(false).free};
+      if(restService&&restService.saveStatus)info.history=restService.saveStatus();
+      Storage.writeJSON("orbit.fault.json",info);
+    }catch(ignore){}
+  }
+  function earlyTime(){
+    if(TIMEPOS!==0)return;
+    g.reset();
+    drawHeaderClock();
+    g.flip();
+  }
   function recoverFrame(e){
+    restRetry=true;chargePatch=undefined;
+    fault("draw",e);
     busy=false;
     perf.renderError=String(e);
     try{paintHeader();g.flip();}catch(headerError){perf.headerError=String(headerError);}
@@ -1104,10 +1128,11 @@
     lastBaseBucket=Math.floor(Date.now()/300000);
     frameTime=virtualNowMs();lastSkyBucket=Math.floor(Date.now()/skyInterval);
     g.reset().setBgColor(BLACK).setColor(BLACK).clear();
+    paintHeader();
+    try{g.flip();}catch(e){}
     drawSun();
     g.setColor(0x8410).drawCircle(EARTHX,EARTHY,MOONORBIT);
     g.setColor(CYAN).drawCircle(EARTHX,EARTHY,EARTHR);
-    paintHeader();
     try{g.flip();}catch(e){}
     recordDraw("opening",perfStart);
     function nextLayer(){
@@ -1179,8 +1204,17 @@
   function drawChargeOnly(){
     if(!chargePatch||!powerDraw||busy||selectedDayOffset!==0||
        chargePatch.bucket!==Math.floor(Date.now()/300000))return false;
+    earlyTime();
     var sol=safeSolar();
-    var ok=powerDraw.draw(g,chargePatch,function(){drawRest(sol);},function(){
+    var ok=powerDraw.draw(g,chargePatch,function(){
+      var p=chargePatch,box=[p.x,p.y,p.x+p.w-1,p.y+p.h-1],keep=0;
+      for(var i=0;i<tipCount;i++){
+        var pixel=tipPixels[i],x=pixel&255,y=pixel>>8;
+        if(x<box[0]||x>box[2]||y<box[1]||y>box[3])tipPixels[keep++]=pixel;
+      }
+      tipCount=keep;patchRect=box;
+      try{drawRest(sol);}finally{patchRect=undefined;}
+    },function(){
       drawLocationStatus(chargePatch.moon);drawDateTime(chargePatch.moon);
     },function(){drawTimeOnly();try{Bangle.drawWidgets();}catch(e){}drawHeaderClock();paintTips();});
     if(ok)lastClockMinute=Math.floor(Date.now()/60000);
@@ -1204,11 +1238,12 @@
     if(!earthCacheReady){earthCacheReady=true;}
     if(!moonCacheReady){buildMoonCache();moonCacheReady=true;}
     TIMEBOX=undefined;
-    eclipseActive=updateEclipse();
     lastClockMinute=Math.floor(Date.now()/60000);
     lastBaseBucket=Math.floor(Date.now()/300000);
     frameTime=virtualNowMs();lastSkyBucket=Math.floor(Date.now()/skyInterval);
     g.reset().setBgColor(BLACK).setColor(BLACK).clear();
+    paintHeader();g.flip();
+    eclipseActive=updateEclipse();
     drawSun();
     var sol=safeSolar();
     timed(perf.full,"earth",function(){drawEarth(sol);});
@@ -1498,6 +1533,7 @@
       }
       frameTime=virtualNowMs();lastSkyBucket=Math.floor(now/skyInterval);
     }
+    earlyTime();
     chargePatch=undefined;
     restoreLiveTip();
     box[0]=Math.max(0,box[0]);box[1]=Math.max(24,box[1]);
@@ -1532,6 +1568,7 @@
     minuteTimer=setTimeout(function(){
       minuteTimer=undefined;
       if(!killed&&mode==="tenkyu"){
+        armMinute(); // schedule before any allocation-heavy render
         try{
           var wasActive=eclipseActive;
           if(ECLIPSE_ENABLED&&Date.now()>=nextEclipseCheck)eclipseActive=updateEclipse();
@@ -1543,7 +1580,10 @@
           else if(skyDue||REST_ENABLED&&Math.floor(Date.now()/300000)!==lastBaseBucket)updateRegion(skyDue);
           else if(REST_ENABLED&&Bangle.isCharging&&Bangle.isCharging()){
             var chargeStart=Date.now();
-            if(drawChargeOnly())recordDraw("other",chargeStart);else updateRegion(false);
+            if(!drawChargeOnly()){
+              drawTimeOnly();paintClockTips(false);g.flip();
+            }
+            recordDraw("other",chargeStart);
           }else if(Math.floor(Date.now()/60000)!==lastClockMinute){
             lastClockMinute=Math.floor(Date.now()/60000);
             var lm=loadMetrics();if(lm)lm.minute++;
@@ -1552,7 +1592,7 @@
             recordDraw("other",timeStart);
           }
         }catch(e){recoverFrame(e);}
-        armMinute();
+        if(wasActive!==eclipseActive)armMinute();
       }
     },tick-(Date.now()%tick)+25);
   }
@@ -1611,9 +1651,9 @@
   Bangle.on("orbitWear",onWearChange);
   E.on("kill",cleanup);
   try{Bangle.setLocked(false);}catch(e){}
-  drawProgressively();
   armMinute();
   armMidnight();
+  try{drawProgressively();}catch(e){recoverFrame(e);}
   armIdle(); // Also enforce a finite timeout when the system timeout is zero.
 })();
 

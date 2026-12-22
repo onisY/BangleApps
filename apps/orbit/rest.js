@@ -263,7 +263,7 @@ function wearTracker(profile,memory,legacySampling) {
 }
 /* tenkyu 3-axis high-pass peak-excess rest recorder; MIT.
  * Each valid 5-minute bin sums (|3D HPF peak| - noise threshold) for
- * suprathreshold local maxima, then maps that sum into six rest stages.
+ * suprathreshold local maxima, then maps that sum into three rest stages using peak continuity.
  * Non-wear retains 1-second XYZ mean-vector drift and periodic HRM probing.
  */
 var SLOT_MS=300000,COUNT=288,DAY_MS=SLOT_MS*COUNT;
@@ -285,9 +285,10 @@ function activityThresholds(v){
   }
   return a;
 }
-function activityLevel(sum,cuts){
-  return sum>=cuts[4]?0:sum>=cuts[3]?20:sum>=cuts[2]?40:
-    sum>=cuts[1]?60:sum>=cuts[0]?80:100;
+function activityLevel(sum,cuts,runMs){
+  // A burst cannot qualify as exercise on amplitude alone.
+  if(sum>=cuts[3]&&runMs>=30000)return 0;
+  return sum>=cuts[2]||runMs>=10000?50:100;
 }
 // Extrapolate a valid >=270s observation to one full five-minute window.
 // Lower coverage is UNKNOWN, never a reliable extrapolation.
@@ -310,7 +311,7 @@ function wearConfig(s){return {enabled:s.restWearEnabled!==false,
 
 
 /* Rest history retains 0..100 presentation codes for v2/v3 compatibility.
- * New results are quantized into 0,20,40,60,80,100 (stages 0..5).
+ * New results are quantized into 0,50,100 (stages 0..2).
  * 101..201=charging (red 0..100% radial bar).
  * 253=HRM failed (white arc); 254=unworn (white marker); 255=missing XYZ (blank).
  * v2-v4 percentages are migrated once to preserve their previous displayed stages.
@@ -325,9 +326,16 @@ function create(options){
   var current=-1,covered=0,activity=0,peakCount=0,lastMs,lastValid=false;
   var wearEnabled=!!options.wearEnabled,pulseState=HR_PENDING,pulseConfidence=-1;
   var activityCovered=0,pausedMs=0,paused=false,resumeUntil=0,px,py,pz,peakOps=0,wakes=0,anchorX,anchorY,anchorZ;
-  var lastWindow;
+  var lastWindow,runMs=0,bestMs=0,lastPeak=-1;
+  function updateRun(at){
+    var gap=at-lastPeak;
+    runMs=lastPeak>=0&&gap>0&&gap<=2000?runMs+gap:0;
+    lastPeak=at;
+    if(runMs>bestMs)bestMs=runMs;
+  }
+  var detailCount=options.compact?1:12;
   var diag=options.saved&&options.saved.diag instanceof Array?
-    options.saved.diag.slice(-12):[];
+    options.saved.diag.slice(-detailCount):[];
   var lpX,lpY,lpZ,qOld,qPrev;
   var tracker=wearTracker(Object.assign({},options.wearProfile||{},{restWearHold:options.holdEnabled!==false}),options.saved&&options.saved.wearMemory),wearOff=0,wearSeen=0,wearError=0,wearAt=-1,wearReason="";
   if(options.loadStats){
@@ -377,11 +385,11 @@ function create(options){
           Math.min(5,1+Math.floor(Math.min(99,v)/20))*20:v;
       }
     }
-    if(old.active&&old.active.thermalVersion===1&&old.active.metric===4&&
+    if(old.active&&old.active.thermalVersion===1&&(old.active.metric===4||old.active.metric===5)&&
        old.active.bucket===Math.floor(options.nowMs/SLOT_MS)&&
        old.active.gate===threshold&&old.active.scale===activityScale&&
        JSON.stringify(old.active.cuts)===JSON.stringify(cuts)){
-      current=old.active.bucket;
+      current=old.active.bucket;bestMs=limit(old.active.bestMs,0,SLOT_MS,0);
       if(old.active.wearConfig===JSON.stringify(tracker.config)){
         wearOff=+old.active.wearOff||0;wearSeen=+old.active.wearSeen||0;wearError=+old.active.wearError||0;
       }
@@ -394,7 +402,12 @@ function create(options){
         chargedThisBucket=batteryPercent(old.active.charge);
     }
   }
+  // The closures only need these two options after import. Release the
+  // original snapshot, including all legacy diagnostic records.
+  old=undefined;
+  options={nowMs:options.nowMs,loadStats:options.loadStats};
   function resetPeak(){
+    runMs=0;lastPeak=-1;
     lpX=undefined;lpY=undefined;lpZ=undefined;qOld=undefined;qPrev=undefined;
   }
   // Retained API name for diagnostics; eligibility is now independent of rest stage.
@@ -424,28 +437,28 @@ function create(options){
       // of observed data. Missing major portions still yield NO_DATA.
       var closedVectorOK=covered>=MIN_COVERAGE_MS;
       var corrected=activityCovered>=MIN_COVERAGE_MS?activity300(activity,activityCovered)*activityScale:undefined;
-      var closedPercent=activityLevel(corrected===undefined?activity:corrected,cuts);
+      var closedPercent=activityLevel(corrected===undefined?activity:corrected,cuts,bestMs);
       var closedWear=tracker.result(ms);
       i=current%COUNT;stamps[i]=current;
       levels[i]=chargedThisBucket>=0?chargingCode(chargedThisBucket):wearLevel(closedVectorOK,closedPercent);
+      if(diag.length>=detailCount)diag.shift();
       diag.push({bucket:current,coverageSec:Math.round(covered/1000),
         driftG:Math.round(closedWear.driftG*10000)/10000,
         motion:closedWear.state==="motion",
         activity:Math.round(activity*1000)/1000,
         activity300:corrected===undefined?null:Math.round(corrected*1000)/1000,
-        peaks:peakCount,valid:closedVectorOK,pulse:pulseState,confidence:pulseConfidence,
+        runMs:bestMs,peaks:peakCount,valid:closedVectorOK,pulse:pulseState,confidence:pulseConfidence,
         result:levels[i],
         wearSeconds:Math.round(wearOff/1000),window:closedWear,
         activityCoverageSec:Math.round(activityCovered/1000),pausedSec:Math.round(pausedMs/1000),peakOps:peakOps,
         reason:chargedThisBucket>=0?"charging":!closedVectorOK?"accel_missing":
           levels[i]===NOT_WORN?wearReason:levels[i]===HRM_FAILED?"hrm_power_error":levels[i]===NO_DATA?"activity_partial":wearEnabled?closedWear.reason:"rest_activity"});
-      if(diag.length>12)diag.shift();
       changed=true;
     }else if(current>=0&&target<current){
       for(i=0;i<COUNT;i++)if(stamps[i]>=target){stamps[i]=0;levels[i]=0;}
       paused=false;resumeUntil=0;changed=true;
     }
-    current=target;covered=0;activity=0;peakCount=0;resetPeak();
+    current=target;covered=0;activity=0;peakCount=0;bestMs=0;resetPeak();
     activityCovered=0;pausedMs=0;peakOps=0;
     wearOff=0;wearSeen=0;wearError=0;wearAt=-1;lastWindow=undefined;
     chargedThisBucket=charging?chargePercent:-1;
@@ -456,6 +469,7 @@ function create(options){
   }
   function detectPeak(a,dt){
     // Three 1st-order HPFs, streaming; one adaptive coefficient per XYZ event.
+    if(!dt||dt>2000)resetPeak();
     if(lpX===undefined){
       lpX=a.x;lpY=a.y;lpZ=a.z;qOld=undefined;qPrev=undefined;
       return;
@@ -466,7 +480,9 @@ function create(options){
     // Gate on squared threshold BEFORE looking for a local maximum.
     // Only accepted peaks compute sqrt; subthreshold peaks never do.
     if(qOld!==undefined&&qPrev>=threshold2&&qPrev>qOld&&qPrev>=q){
-      activity+=Math.sqrt(qPrev)-threshold;peakCount++;
+      var excess=Math.sqrt(qPrev)-threshold;
+      activity+=excess;peakCount++;
+      if(excess>=0.08)updateRun(lastMs);
 
     }
     qOld=qPrev;qPrev=q;
@@ -543,7 +559,7 @@ function create(options){
       out+=("0"+v.toString(16)).slice(-2);
     }
     return {v:5,end:end,levels:out,diag:diag,wearMemory:tracker.memory(),
-      active:{metric:4,thermalVersion:1,scale:activityScale,activityCovered:activityCovered,pausedMs:pausedMs,wearConfig:JSON.stringify(tracker.config),wearOff:wearOff,wearSeen:wearSeen,wearError:wearError,bucket:current,gate:threshold,cuts:cuts,
+      active:{metric:5,bestMs:bestMs,thermalVersion:1,scale:activityScale,activityCovered:activityCovered,pausedMs:pausedMs,wearConfig:JSON.stringify(tracker.config),wearOff:wearOff,wearSeen:wearSeen,wearError:wearError,bucket:current,gate:threshold,cuts:cuts,
         covered:covered,activity:activity,peakCount:peakCount,
         charge:chargedThisBucket}};
   }
@@ -567,7 +583,7 @@ function create(options){
     getWearHold:function(){var d=tracker.result(lastMs||0);return d.state==="off_candidate"?HR_ABSENT:d.state==="still_pulse"?HR_FOUND:HR_PENDING;},
     isStage5Candidate:isStage5Candidate,
     getLive:function(ms){return {wear:wearEnabled?tracker.result(ms===undefined?lastMs||0:ms):undefined,bucket:current,covered:covered,peaks:peakCount,
-      activity:activity,activityCovered:activityCovered,pausedMs:pausedMs,paused:paused,level:activityCovered>=MIN_COVERAGE_MS?activityLevel(activity300(activity,activityCovered)*activityScale,cuts):NO_DATA,
+      activity:activity,activityCovered:activityCovered,pausedMs:pausedMs,paused:paused,level:activityCovered>=MIN_COVERAGE_MS?activityLevel(activity300(activity,activityCovered)*activityScale,cuts,bestMs):NO_DATA,
        charging:charging,chargePercent:chargePercent};}};
 }
 function migrateSettings(settings) {
@@ -581,7 +597,7 @@ function migrateSettings(settings) {
   }
   if(!isFinite(s.restActivityT5))s.restActivityT5=Math.max(500,(+s.restActivityT4||200)+1);
   if(s.restPowerVersion!==1){s.restEco=true;s.restPowerVersion=1;}
-  s.restScaleVersion=6;
+  s.restScaleVersion=7;
   return s;
 }
 // Share a single native barometer conversion between the boot service and Rest Lab.
@@ -675,15 +691,22 @@ function install(bangle,storage,events,clock,observe,hardware) {
     if(!historyBlocked)return h;
     try{return restoreDebugBins();}catch(e){debugRow("history_replay_failed");}
   }
+  var lastSaved=0,writeFailures=0,allowProbeAt=0;
   function persist(entry){
     if(!engine)return;
-    var event="saved",started=metrics?clock():0;
-    try{
-      var h=engine.snapshot();
-      if(historyBlocked)delete h.diag;
-      if(storage.writeJSON(historyBlocked?recoveryFile:"orbit.rest.json",h)===false)event="history_write_failed";
-    }catch(e){event="history_write_failed";}
-    if(metrics)metrics.saved(event,entry,clock()-started,lastStatus,lastOptical);
+    var event="history_write_failed",started=clock(),h;
+    var path=historyBlocked?recoveryFile:"orbit.rest.json";
+    for(var attempt=0;attempt<2;attempt++){
+      try{
+        if(!h){h=engine.snapshot();h.allowProbeAt=allowProbeAt;}
+        if(historyBlocked||attempt)delete h.diag;
+        if(storage.writeJSON(path,h)!==false){
+          event="saved";lastSaved=clock();break;
+        }
+      }catch(e){}
+      writeFailures++;
+    }
+    if(metrics)try{metrics.saved(event,entry,clock()-started,lastStatus,lastOptical);}catch(e){}
     if(listener&&entry)listener.result({diag:[entry]});
   }
   function battery(){try{return batteryPercent(events&&events.getBattery?events.getBattery():chargePercent);}catch(e){return 0;}}
@@ -741,6 +764,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
     if(!powered)lastOptical="unavailable";
     stopProbe();
     if(complete){
+      if(loadStats)loadStats.hr_complete++;
       engine.probeDone(p.at,now,noContact);log(noContact?"probe_off":"probe",p.at,now);
     }else if(!powered){
       engine.setWearError(true);log("hr_error",1,now);
@@ -755,6 +779,9 @@ function install(bangle,storage,events,clock,observe,hardware) {
     }
   }
   function beginProbe(now) {
+    // A new placement may cancel the long backoff, never this power limit.
+    if(now<allowProbeAt)return;
+    allowProbeAt=now+(settings.restProbeSeconds<=30?150000:300000);
     probe={at:now,ownsPower:true,events:0};probeCount++;lastAt=now;lastStatus="Measuring";lastOptical="";
     // Reference-counted ID keeps the LED powered if another user finishes early.
     try{
@@ -772,7 +799,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var now=clock();
     if(now+1000<lastEventTime){
       generation++;stopProbe();lastTempRequest=-Infinity;lastEpisode=-1;
-      nextProbeAt=nextSample=nextControl=nextBattery=0;
+      allowProbeAt=nextProbeAt=nextSample=nextControl=nextBattery=0;
     }
     lastEventTime=now;
     if(metrics)metrics.receive(now);
@@ -791,12 +818,12 @@ function install(bangle,storage,events,clock,observe,hardware) {
     if(!settings.restWearEnabled)return;
     if(d.episode!==lastEpisode){
       // A probe must cover the current placement, not a preceding movement.
-      if(probe)stopProbe();
+      if(probe){if(loadStats)loadStats.hr_move++;stopProbe();}
       if(d.episode>=0){nextProbeAt=now;failures=0;}
       lastEpisode=d.episode;
     }
     if(!d.needsProbe){
-      if(probe){lastStatus=d.reason;stopProbe();}
+      if(probe){if(loadStats)loadStats.hr_resolved++;lastStatus=d.reason;stopProbe();}
       return;
     }
     if(probe){
@@ -819,7 +846,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
   function onCharging(v) {
     if(!enabled)return;
     var was=charging;
-    engine.sync(clock());charging=!!v;stopProbe();stopCharge();
+    engine.sync(clock());charging=!!v;if(probe&&loadStats)loadStats.hr_charge++;stopProbe();stopCharge();
     generation++;lastTempRequest=-Infinity;lastEpisode=-1;liveOff=false;
     failures=0;nextProbeAt=clock();chargePercent=battery();
     engine.setCharging(charging,chargePercent,clock());
@@ -829,7 +856,7 @@ function install(bangle,storage,events,clock,observe,hardware) {
   function configure(input) {
     var original=storage.readJSON("orbit.json",1)||{};
     var s=migrateSettings(Object.assign({},original,input||{})),newKey=JSON.stringify(restProfile(s)),on=s.restEnabled!==false;
-    if(original.restAlgorithmVersion!==4||original.restScaleVersion!==6||original.restPowerVersion!==1)try{storage.writeJSON("orbit.json",s);}catch(e){}
+    if(original.restAlgorithmVersion!==4||original.restScaleVersion!==7||original.restPowerVersion!==1)try{storage.writeJSON("orbit.json",s);}catch(e){}
     if(monitor)monitor.configure(s,metrics?JSON.parse(newKey):undefined);
     if(enabled===on&&key===newKey)return;
     generation++;stopProbe();stopCharge();
@@ -839,17 +866,20 @@ function install(bangle,storage,events,clock,observe,hardware) {
     settings.restProbeSeconds=limit(s.restProbeSeconds,30,60,30);
     nextProbeAt=clock();nextBattery=0;nextSample=0;nextControl=0;failures=0;charging=false;
     if(enabled) {
-      var profile=JSON.parse(newKey);
-      engine=create({loadStats:loadStats,thresholdG:s.restThreshold,
+      var history=readHistory();
+      if(history&&history.allowProbeAt>clock()&&history.allowProbeAt<=clock()+300000)
+        allowProbeAt=Math.max(allowProbeAt,history.allowProbeAt);
+      engine=create({compact:true,loadStats:loadStats,thresholdG:s.restThreshold,
         activityThresholds:[s.restActivityT1,s.restActivityT2,s.restActivityT3,s.restActivityT4,s.restActivityT5],
         activityScale:s.restEco?1.65:1,wearThresholdG:s.restWearThreshold,wearEnabled:s.restWearEnabled,
         holdEnabled:s.restWearHold!==false,wearProfile:s,nowMs:clock(),
-        saved:readHistory(),onCommit:persist});
+        saved:history,onCommit:persist});
       bangle.on("accel",onAccel);bangle.on("HRM",onHRM);bangle.on("charging",onCharging);
       onCharging(isCharging());
     }else engine=undefined;
   }
   var api={
+    saveStatus:function(){return {at:lastSaved,failures:writeFailures};},
     subscribe:function(value){listener=value;},
     profile:function(){return JSON.parse(key);},
     configure:configure,save:persist,isEnabled:function(){return enabled;},
@@ -870,8 +900,8 @@ function install(bangle,storage,events,clock,observe,hardware) {
   return api;
 }
 function stageFor(percent){
-  // Six levels: level 0 has zero radial length; level 5 is full scale.
-  return Math.max(0,Math.min(5,Math.round(percent/20)));
+  // Preserve historical codes. Old walking (20) is daily, desk (60) is rest.
+  return percent===0?0:percent<60?1:2;
 }
 function draw(graphics,engine,map){
   if(!engine)return;
@@ -935,7 +965,7 @@ function draw(graphics,engine,map){
     var stage=stageFor(value);
     if(mode===1)return;
     pointAt(bucket);
-    var outer=r+height*stage/5;
+    var outer=r+height*stage/2;
     var x1=Math.round(map.cx+r*ca),y1=Math.round(map.cy+r*sa);
     var x2=Math.round(map.cx+outer*ca),y2=Math.round(map.cy+outer*sa);
     if(mode===2)return;
@@ -1019,7 +1049,7 @@ function restProfile(base,override){
   var result={restThreshold:thresholdG(s.restThreshold),restActivityT1:cuts[0],
     restActivityT2:cuts[1],restActivityT3:cuts[2],restActivityT4:cuts[3],restActivityT5:cuts[4],
     restWearEnabled:wear.enabled,restWearHold:wear.hold,restWearThreshold:wear.z,
-    restProbeSeconds:wear.seconds,restPulseConfidence:wear.confidence,restEco:s.restEco!==false,restPowerVersion:1,restAlgorithmVersion:4,restScaleVersion:6};
+    restProbeSeconds:wear.seconds,restPulseConfidence:wear.confidence,restEco:s.restEco!==false,restPowerVersion:1,restAlgorithmVersion:4,restScaleVersion:7};
   var wc=wearThresholds(s);
   result.restWearNoiseG=wc.noiseG;result.restWearDriftG=wc.driftG;result.restThermalVersion=1;result.restSamplingVersion=2;
   result.restTempDeltaC=wc.tempDelta;result.restAbsentRatio=wc.absentRatio;

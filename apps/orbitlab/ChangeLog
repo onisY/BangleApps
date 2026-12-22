@@ -10,3 +10,5 @@
 0.10: Record and replay optical no-contact evidence for tenkyu 0.120.
 0.11: Match tenkyu 0.121 sampling and preserve older recording replay.
 0.12: tenkyu Monitor with optional background power and performance logging and timed Rest Lab sessions.
+0.13: Count confirmed saves and flag write failures.
+0.14: Three levels, timing and wear diagnostics, consent-based local export.

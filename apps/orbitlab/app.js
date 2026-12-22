@@ -72,7 +72,7 @@
   }
   function logs(page){
     var names=Storage.list(/^orbit(mon-|lab-|-(debug|load)-)/,{sf:true}).filter(function(name){
-      return /^orbitmon-\d{8}\.csv$/.test(name)||
+      return /^orbitmon-\d{8}(?:\.v2)?\.csv$/.test(name)||
         /^orbitlab-[a-z0-9]+-(raw|out|cmp)\.csv$/.test(name)||
         /^orbit-(load|debug)-\d{8}(\.v[23])?\.csv$/.test(name);
     }).sort().reverse();
