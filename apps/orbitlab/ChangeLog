@@ -12,3 +12,4 @@
 0.12: tenkyu Monitor with optional background power and performance logging and timed Rest Lab sessions.
 0.13: Count confirmed saves and flag write failures.
 0.14: Three levels, timing and wear diagnostics, consent-based local export.
+0.15: Complete bounded wear probes across transient motion, recover after removal and suppress repeated checks on a fixed surface.

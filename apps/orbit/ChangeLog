@@ -55,3 +55,4 @@ Pages rebuild after enabling Actions.
 0.131: Move diagnostic CSV collection into optional tenkyu Monitor and share live wear decisions with Rest Lab.
 0.132: Compact history, retry failed saves and schedule clock updates before rendering.
 0.133: Three rest levels based on motion intensity and continuity. Limit pulse restarts and clip charging redraws.
+0.134: Complete bounded wear probes across transient motion, recover after removal and suppress repeated checks on a fixed surface.
