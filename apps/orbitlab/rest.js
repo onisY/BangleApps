@@ -96,7 +96,12 @@ function wearTracker(profile,memory,legacySampling) {
     offReason=String(memory.offReason||"");seen=+memory.seen;ignoreUntil=+memory.ignoreUntil||0;charging=!!memory.charging;
     trend.reset(ignoreUntil);
   }
+  // A single short vibration or a missed ten-second check must not
+  // restart a placement test. Keep separate evidence for a fixed surface.
+  var anchor,weak=0,weakAt=-1,COOL_CASE_C=26;
+  function clearSurface(){anchor=undefined;weak=0;weakAt=-1;}
   function clearWindows(){
+    clearSurface();
     stamps.fill(0);hrStamps.fill(0);sec=-1;n=0;cached=undefined;at=-1;prevEnd=continuousFrom=-1;
     movingFrom=lastMotion=briefMotion=probeStart=probeEnd=lastReliable=-1;probeNoContact=false;settled=false;
   }
@@ -179,6 +184,18 @@ function wearTracker(profile,memory,legacySampling) {
       ms-continuousFrom>=9000&&ms-seen<=MAX_GAP_MS;
     var shortValid=shortN>=9||sparseHold, shortStill=shortValid&&shortQuiet>=shortN*0.8&&
       pose(shortN,shortX,shortY,shortZ,shortQ)<=cfg.driftG;
+    // Require stable mean orientation across consecutive windows. Several
+    // noisy seconds are allowed, but missing data alone is never evidence.
+    var fixed=count>=50&&rms<=cfg.noiseG&&drift<=cfg.driftG&&
+      shortN>=4&&ms-seen<=MAX_GAP_MS&&continuousFrom>=0&&ms-continuousFrom>=3000;
+    if(fixed){
+      var ax=x/count,ay=y/count,az=z/count;
+      if(anchor){
+        var dx=ax-anchor.x,dy=ay-anchor.y,dz=az-anchor.z;
+        if(dx*dx+dy*dy+dz*dz>cfg.driftG*cfg.driftG)clearSurface();
+      }
+      if(!anchor)anchor={x:ax,y:ay,z:az,at:ms};
+    }else if(count<50||drift>cfg.driftG||rms>cfg.noiseG||ms-seen>10000)clearSurface();
     var pulse=afterGood>=10&&afterGood>=0.6*afterHR&&recentGood>0;
     var state="insufficient",reason="accel_missing",needsProbe=false, fast=false;
     if(charging){state="charging";reason="charging";}
@@ -213,7 +230,24 @@ function wearTracker(profile,memory,legacySampling) {
       var hot=trend.latest(),fresh=phase&&hot&&ms-hot.ms<=30000;
       var responded=fresh&&phase.ready;
       var fullProbe=phase&&probeStart>=phase.at&&ms-probeEnd<=150000&&probeEnd>=0;
+      // Score only completed probes, once. Never use the five-minute
+      // maximum confidence or a missing HR stream as proof of removal.
+      var finished=probeEnd===ms&&probeEnd>=0&&!powerError,observed=0,validPulse=0;
+      if(finished&&fixed&&anchor&&ms!==weakAt){
+        for(var j=0;j<60;j++){
+          var hTime=(hrStamps[j]-1)*1000;
+          if(hTime>=probeStart&&hTime<probeEnd){observed++;validPulse+=hrGood[j];}
+        }
+        if(observed>=15&&validPulse<=cfg.absentRatio*observed){
+          if(weakAt<0||ms-weakAt>1200000)weak=0;
+          if(weakAt<0||ms-weakAt>=120000){weak++;weakAt=ms;}
+        }else if(validPulse>0)clearSurface();
+      }
+      var surfaceOff=finished&&fixed&&anchor&&ms-anchor.at>=120000&&
+        weak>=2&&weakAt===ms&&hot&&ms-hot.ms>=0&&ms-hot.ms<=300000&&
+        hot.c<=COOL_CASE_C&&ms>=ignoreUntil&&(lastReliable<0||ms-lastReliable>60000);
       if(pulse) {
+        clearSurface();
         if(known==="worn")trend.cancel();else trend.changed();
         known="worn";phase=undefined;
         state=shortStill?"still_pulse":"motion";reason="sustained_pulse";
@@ -223,9 +257,12 @@ function wearTracker(profile,memory,legacySampling) {
           (afterGood===0||(afterHR>=20&&afterGood<=cfg.absentRatio*afterHR))){
         known="off";state="off_candidate";offReason=reason=phase.sign>0?"thermal_warming":"thermal_cooling";
         trend.changed();phase=undefined;
-      }else if(!known&&still&&shortStill&&!powerError&&probeNoContact&&ms===probeEnd&&
+      }else if(finished&&probeNoContact&&fixed&&shortStill&&
           (lastReliable<0||lastReliable<Math.min(probeStart,ms-60000))){
         known="off";state="off_candidate";offReason=reason="optical_no_contact";
+        trend.changed();phase=undefined;
+      }else if(surfaceOff){
+        known="off";state="off_candidate";offReason=reason="fixed_cool_low_hr";
         trend.changed();phase=undefined;
       }else if(known==="off"&&(shortValid||ignoreUntil>ms&&ignoreUntil-ms>580000)&&(movingFrom<0||ms-movingFrom<30000)){
         state="off_candidate";reason="nonwear_held_window";
@@ -234,9 +271,15 @@ function wearTracker(profile,memory,legacySampling) {
       else if(powerError){state="hr_error";reason="hrm_power_error";}
       else if(known==="worn"&&cfg.hold){state="wear_held";reason="wear_history";}
       else {state="wear_uncertain";reason=phase?"thermal_pending":"wear_unconfirmed";}
+      // Only a real pickup should restart polling on an unattended watch.
+      if(known==="off"&&fixed&&phase&&phase.kind==="pickup"&&anchor&&anchor.at<phase.at-60000&&offReason!=="charger_observed"){
+        trend.cancel();phase=undefined;
+      }
       fast=!!phase&&ms<phase.fastUntil;
       needsProbe=!!((phase&&(phase.kind==="placement"&&shortStill||phase.kind==="pickup"&&(shortStill||movingFrom>=0&&ms-movingFrom>=20000))&&
-        (!fullProbe&&(fast||responded)))||(shortStill&&still&&!known&&!phase));
+        (!fullProbe&&(fast||responded)))||(shortStill&&still&&!known&&!phase)||
+        (fixed&&known!=="off"&&hot&&hot.c<=COOL_CASE_C&&ms-hot.ms<=300000&&
+         ms>=ignoreUntil&&(lastReliable<0||ms-lastReliable>60000)&&shortStill));
     }
     var reading=trend.latest();
     cached={time:ms,start:(sec-60)*1000,state:state,reason:reason,seconds:count,shortSeconds:shortN,noiseG:rms,driftG:drift,
@@ -759,6 +802,10 @@ function install(bangle,storage,events,clock,observe,hardware) {
     if(!p||!enabled)return;
     var powered=true;
     try{if(bangle.isHRMOn)powered=!!bangle.isHRMOn();}catch(e){powered=false;}
+    // Device timers may fire a fraction of a millisecond early.
+    if(powered&&now>=p.at&&now-p.at<30000){
+      timer=setTimeout(finishProbe,Math.ceil(30000-(now-p.at))+1);return;
+    }
     var complete=powered&&now-p.at>=30000;
     var noContact=complete&&observeContact(p,now);
     if(!powered)lastOptical="unavailable";
@@ -816,20 +863,23 @@ function install(bangle,storage,events,clock,observe,hardware) {
     var d=verdict(now);
     if(settings.restWearEnabled||observe)measureTemperature(now,d);
     if(!settings.restWearEnabled)return;
+    if(d.state==="motion"&&!d.shortStill&&d.seconds>=54&&d.driftG>0.10){
+      failures=0;nextProbeAt=now;
+    }
     if(d.episode!==lastEpisode){
-      // A probe must cover the current placement, not a preceding movement.
-      if(probe){if(loadStats)loadStats.hr_move++;stopProbe();}
-      if(d.episode>=0){nextProbeAt=now;failures=0;}
+      // Preserve the 15-minute backoff on repeated short movements.
+      // The classifier independently checks probeStart against phase.at.
+      if(d.episode>=0&&!failures)nextProbeAt=now;
       lastEpisode=d.episode;
     }
-    if(!d.needsProbe){
-      if(probe){if(loadStats)loadStats.hr_resolved++;lastStatus=d.reason;stopProbe();}
-      return;
-    }
     if(probe){
-      if(d.stationary&&d.shortStill)observeContact(probe,now);
-      else probe.offSince=undefined;
-    }else if(now>=nextProbeAt)beginProbe(now);
+      // Short motion can clear needsProbe. Keep the bounded timer alive
+      // unless a pulse has actually resolved the wear check.
+      if(d.reason==="sustained_pulse"){
+        if(loadStats)loadStats.hr_resolved++;
+        lastStatus=d.reason;stopProbe();failures=0;nextProbeAt=now+900000;
+      }else observeContact(probe,now);
+    }else if(d.needsProbe&&now>=nextProbeAt)beginProbe(now);
   }
   function onHRM(h) {
     if(!enabled||charging||!settings.restWearEnabled)return;

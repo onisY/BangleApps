@@ -2,7 +2,7 @@
 
 # tenkyu
 
-**tenkyu 0.133**
+**tenkyu 0.134**
 
 A clock app for Bangle.js 2 that lets you read the time, the phases of the Moon and related information from the relative positions of the Sun, Earth and Moon.
 
@@ -241,7 +241,7 @@ onisY
 
 # tenkyu
 
-**tenkyu 0.133**
+**tenkyu 0.134**
 
 Bangle.js 2 用の、太陽・地球・月の位置関係から時刻、月の満ち欠け等を読み取る時計アプリです。
 
@@ -620,3 +620,9 @@ The optical HRM LED powers on only for a still watch during the configured final
 ### v0.129 地名の選択
 
 日本では都道府県を選ぶと市区町村一覧が開きます。時計は表示する7件ずつを読み込みます。海外では国の一覧から戻ると、元の頭文字グループを再び選べます。
+
+### 時計を外したときの心拍確認
+
+短い揺れや温度判定の切り替わりがあっても、開始した心拍確認は設定時間まで継続します。信頼できる脈拍が続いた場合や充電開始時には早く停止します。静止中の光学的な非接触を使い、前回装着判定からも非装着へ移行できます。
+
+補助判定 fixed_cool_low_hr は、時計内部が26℃以下で、観測した姿勢が2分以上安定し、2分以上離れた完了測定で2回以上、各15秒分以上の心拍イベントのうち信頼できる秒数の割合が設定値以下の場合に使います。直近60秒以内に信頼できる心拍がある場合と充電解除後10分間は補助判定を抑制します。温度の境界は暫定値です。寒い場所での静止や緩い装着では誤判定があり得ます。短い観測空白は継続時間の判定に限って許容し、欠測を加速度の有効時間には加算しません。

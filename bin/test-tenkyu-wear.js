@@ -96,7 +96,7 @@ if(process.argv[2]){
   }
   const d=e.getDiagnostics().recent;
   if(expected.off){assert.equal(offWindows,0,'already stationary table without temperature or previous state is uncertain');assert.equal(e.getLive().wear.state,'wear_uncertain');}
-  if(expected.worn){assert.equal(offWindows,0);assert(d.filter(x=>x.valid).every(x=>x.result<=60));assert.deepEqual([20,40,60].map(v=>d.filter(x=>x.valid&&x.result===v).length),[1,3,7]);}
+  if(expected.worn){assert.equal(offWindows,0);assert(d.filter(x=>x.valid).every(x=>[0,50,100].includes(x.result)));assert.deepEqual([0,50,100].map(v=>d.filter(x=>x.valid&&x.result===v).length),[1,6,4]);}
   if(expected.mixed){assert.equal(workOff,0);assert.notEqual(e.getLive().wear.state,'off_candidate','archived recording contains no temperatures');}
   console.log(id,JSON.stringify({windowsOff:offWindows,bins:d.map(x=>[x.result,x.wearSeconds]),final:e.getLive().wear.state}));
  }

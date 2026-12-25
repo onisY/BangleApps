@@ -2,7 +2,7 @@
   "id": "orbitlab",
   "name": "tenkyu Monitor",
   "shortName": "Monitor",
-  "version": "0.14",
+  "version": "0.15",
   "author": "onisY",
   "description": "Background power and performance monitoring with timed Rest Lab captures and local CSV export.",
   "icon": "app.png",
