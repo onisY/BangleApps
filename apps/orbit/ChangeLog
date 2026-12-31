@@ -56,3 +56,5 @@ Pages rebuild after enabling Actions.
 0.132: Compact history, retry failed saves and schedule clock updates before rendering.
 0.133: Three rest levels based on motion intensity and continuity. Limit pulse restarts and clip charging redraws.
 0.134: Complete bounded wear probes across transient motion, recover after removal and suppress repeated checks on a fixed surface.
+0.135: Tap from calendar to today's AM/PM rest bar chart and again to return to the clock.
+0.136: Separate rest recording, Orbit overlay and rest page navigation. Keep saved history visible while paused.

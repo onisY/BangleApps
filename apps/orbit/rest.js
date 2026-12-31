@@ -611,7 +611,7 @@ function create(options){
     temperature:tracker.temperature,probeDone:tracker.probeDone,
     setWearError:function(v){tracker.setError(v);},
     absentPulse:absentPulse,detectedPulse:detectedPulse,
-    failedProbe:failedProbe,visit:visit,snapshot:snapshot,level:level,
+    failedProbe:failedProbe,stageFor:stageFor,visit:visit,snapshot:snapshot,level:level,
     getDiagnostics:function(){return {window:tracker.result(lastMs||0),bucket:current,coverageSec:Math.round(covered/1000),
       driftG:tracker.result(lastMs||0).driftG,
       motion:tracker.result(lastMs||0).state==="motion",vectorValid:covered>0,

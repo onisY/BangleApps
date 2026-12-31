@@ -1,4 +1,4 @@
-/* tenkyu 0.134 (orbit storage) */
+/* tenkyu 0.136 (orbit storage) */
 (function(){
   var W=g.getWidth(),H=g.getHeight();
   var Storage=require("Storage"),CFGFILE="orbit.json";
@@ -85,7 +85,9 @@
   // One local-day sunrise/sunset estimate; reused for all 288 rest bins.
   var restSunDay=-1,restSunPolar=0;
   var midnightTimer, capturedDay, tipPixels=new Uint16Array(578),tipCount=0;
-  var REST_ENABLED=cfg.restEnabled!==false;
+  var REST_MEASURE=cfg.restEnabled!==false;
+  var REST_ORBIT=cfg.restOrbit===undefined?REST_MEASURE:cfg.restOrbit!==false;
+  var REST_PAGE=cfg.restPage!==false;
   var REST_MAX_HEIGHT=Math.max(1,Math.min(14,isFinite(cfg.restBarHeight)?cfg.restBarHeight|0:10));
   var restService,restRetry=false;
   var busy=false,killed=false,minuteTimer,idleTimer,tapTimer,transitionTimer;
@@ -799,7 +801,7 @@
 
     /* Extend the zenith line into the lunar-orbit region. */
     // End the wide colored observer ray before the rest graph.
-    var zenEndR=REST_ENABLED?MOONORBIT-3:MOONORBIT+MOONR/2;
+    var zenEndR=REST_ORBIT?MOONORBIT-3:MOONORBIT+MOONR/2;
     var zen=Math.max(0,Math.round(zenEndR-rr));
     var zx=Math.round(px+ux*zen),zy=Math.round(py+uy*zen);
 
@@ -936,17 +938,30 @@
   }
 
   function initRest(){
-    if(!REST_ENABLED)return;
     try{
-      restService=Bangle.orbitRest;
+      restService=REST_MEASURE?Bangle.orbitRest:undefined;
       if(!restService){
         var source=Storage.read("orbit.rest");
         if(!source)return;
         var exports={};(new Function("exports",source))(exports);
-        restService=exports.install(Bangle,Storage,E);
+        if(REST_MEASURE)restService=exports.install(Bangle,Storage,E);
+        else restService=savedRestView(exports);
       }
     }catch(e){perf.restError=String(e);restService=undefined;}
-    // Both service installation paths already read orbit.json.
+  }
+
+  // Decode completed bins without registering sensors, advancing time or saving.
+  function savedRestView(mod){
+    function read(name){
+      var h=Storage.readJSON(name,1);
+      if(h&&h.v>=2&&h.v<=5&&isFinite(h.end)&&typeof h.levels==="string"&&
+         h.levels.length===576&&!/[^0-9a-f]/i.test(h.levels))return h;
+    }
+    var saved=read("orbit.rest.recovered.json")||read("orbit.rest.json");
+    var data=mod.create({compact:true,nowMs:Date.now(),saved:saved});
+    var view={visit:data.visit,stageFor:mod.stageFor};
+    return {sync:function(){},getEngine:function(){return view;},
+      draw:function(graphics,map){mod.draw(graphics,view,map);}};
   }
   function sunEvents(noon){
     var sol=solarPosition(noon,TESTLAT,TESTLON);
@@ -1049,7 +1064,7 @@
   }
   // Diagnostic comparison is run on demand, never during routine redraw.
   function drawRest(sol){
-    if(!REST_ENABLED||selectedDayOffset!==0)return;
+    if(!REST_ORBIT||selectedDayOffset!==0)return;
     restRetry=false;
     if(!restService)initRest();
     if(!restService){restRetry=true;return;}
@@ -1071,7 +1086,7 @@
       currentAngleRad:SUNANG+(VIEW_SOUTH?sol.ha:-sol.ha),
       dayBuckets:prepareRestDayBuckets(now),perf:perf.restParts};
     var request=loadMetrics()&&Storage.read("orbit.perfrequest");
-    if(!request){
+    if(!REST_MEASURE||!request){
       restService.draw(g,args);
       var m=loadMetrics();if(m)m.hist_bins+=args.perf.historyBins||0;
       return;
@@ -1188,7 +1203,7 @@
   var chargePatch,powerDraw;
   function rememberChargeBackground(sol,moon){
     chargePatch=undefined;
-    if(!REST_ENABLED||selectedDayOffset!==0||!Bangle.isCharging||!Bangle.isCharging())return;
+    if(!REST_MEASURE||!REST_ORBIT||selectedDayOffset!==0||!Bangle.isCharging||!Bangle.isCharging())return;
     if(!powerDraw){
       try{
         var source=Storage.read("orbit.power");
@@ -1366,6 +1381,71 @@
   }
 
 
+  function backToClock(){
+    queueTransition("Orbit...",function(){startOrbit(true);});
+  }
+
+  function showRestPage(timeout){
+    mode="rest";
+    idleTimer=setTimeout(backToClock,timeout*1000);
+    drawRestPage();
+  }
+
+  function drawRestPage(){
+    if(killed||mode!=="rest")return;
+    var now=Date.now(),d=new Date(now),slot=300000;
+    var first=Math.floor(new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime()/slot);
+    var left=21,top=28,step=76,base=top+54,half,i,y,x;
+    // One physical pixel per five-minute interval on Bangle.js 2.
+    function locate(b){
+      var n=b-first;
+      if(n<0||n>=288)return false;
+      x=left+n%144;y=base+(n>=144?step:0);
+      return true;
+    }
+    function charging(b,p){
+      if(locate(b))g.setColor(RED).drawLine(x,y,x,y-Math.round(48*p/100));
+    }
+    try{
+      g.reset().setBgColor(BLACK).setColor(BLACK).fillRect(0,24,175,175);
+      g.setFont("6x8",1).setFontAlign(0,0);
+      for(half=0;half<2;half++){
+        y=base+half*step;
+        g.setColor(WHITE).drawRect(left-1,y-54,left+144,y+1);
+        g.setColor(CYAN).drawString(half?"PM":"AM",9,y-35);
+        for(i=0;i<3;i++)g.setColor(WHITE).drawString(""+i,9,y-24*i);
+        for(i=0;i<=12;i++){
+          x=left+12*i;
+          g.setColor(WHITE).drawLine(x,y+2,x,y+4);
+          if(!(i%2))g.drawString(""+(half*12+i),x,y+10);
+        }
+      }
+      if(!restService)initRest();
+      if(!REST_MEASURE)g.setColor(CYAN).drawString("OFF",9,base-17);
+      if(!restService){
+        g.setColor(WHITE).drawString("No data",93,base-24);
+      }else{
+        restService.sync(now);
+        var engine=restService.getEngine(),sun=prepareRestDayBuckets(now);
+        engine.visit(now,function(b,v){
+          if(!locate(b))return;
+          var day=sun.polar?sun.polar>0:b>=sun.first&&b<sun.last;
+          var level=engine.stageFor(v);
+          g.setColor(day?0x07E0:YELLOW).drawLine(x,y,x,y-24*level);
+        },function(b){
+          if(locate(b))g.setColor(WHITE).drawLine(x,y,x,y-1);
+        },function(b){
+          if(locate(b))g.setColor(WHITE).setPixel(x,y-51);
+        },charging);
+        var live=engine.getLive&&engine.getLive(now);
+        if(live&&live.charging)charging(live.bucket,live.chargePercent);
+        if(locate(Math.floor(now/slot)))g.setColor(CYAN).drawLine(x,y-56,x,y-53);
+        minuteTimer=setTimeout(drawRestPage,slot-now%slot+100);
+      }
+      g.flip();
+    }catch(e){perf.restPageError=String(e);backToClock();}
+  }
+
   function openCalendar(){
     if(killed||mode!=="tenkyu")return;
     queueTransition("Calendar...",function(){
@@ -1389,10 +1469,11 @@
               MOON_CACHE_BUCKET=-1;
             }else setDateFromCalendar(d);
           },
-          onReturn:function(d){
-            if(killed)return;
+          onReturn:function(d,timeout){
+            if(killed||mode!=="calendar"||resetOnWake)return;
             setDateFromCalendar(d);
-            queueTransition("Orbit...",function(){startOrbit(true);});
+            if(timeout&&REST_PAGE)queueTransition("Rest...",function(){showRestPage(timeout);});
+            else backToClock();
           }
         });
       }catch(e){startOrbit(true);}
@@ -1415,6 +1496,7 @@
 
   function onTouch(button,xy){
     if(killed)return;
+    if(mode==="rest"){backToClock();return;}
     if(mode==="calendar"){
       if(calendar)calendar.touch(xy);
       return;
@@ -1501,7 +1583,7 @@
   // Restore a clipped region in the same layer order as the full frame.
   function updateRegion(sky){
     var now=Date.now(),bin=Math.floor(now/300000),start=now;
-    if(!frameSolar||!MOON_CACHE_DATA||busy||bin<lastBaseBucket||REST_ENABLED&&bin-lastBaseBucket>1){
+    if(!frameSolar||!MOON_CACHE_DATA||busy||bin<lastBaseBucket||REST_ORBIT&&bin-lastBaseBucket>1){
       drawBase("scheduled");return;
     }
     var sol=safeSolar(),dir=VIEW_SOUTH?1:-1,a=SUNANG+dir*sol.ha;
@@ -1577,8 +1659,8 @@
           var skyDue=Math.floor(Date.now()/skyInterval)!==lastSkyBucket;
           if(restRetry||wasActive||eclipseActive||
              (safeSolar().el>=0)!==lastObserverDay)drawBase("scheduled");
-          else if(skyDue||REST_ENABLED&&Math.floor(Date.now()/300000)!==lastBaseBucket)updateRegion(skyDue);
-          else if(REST_ENABLED&&Bangle.isCharging&&Bangle.isCharging()){
+          else if(skyDue||REST_ORBIT&&Math.floor(Date.now()/300000)!==lastBaseBucket)updateRegion(skyDue);
+          else if(REST_MEASURE&&REST_ORBIT&&Bangle.isCharging&&Bangle.isCharging()){
             var chargeStart=Date.now();
             if(!drawChargeOnly()){
               drawTimeOnly();paintClockTips(false);g.flip();
@@ -1600,7 +1682,7 @@
   // A new live two-pixel marker (or its removal) is visible before the next bin.
   var restRedrawTimer;
   function onWearChange(visible){
-    if(killed||!REST_ENABLED||mode!=="tenkyu"||selectedDayOffset!==0||busy||!liveTip)return;
+    if(killed||!REST_ORBIT||mode!=="tenkyu"||selectedDayOffset!==0||busy||!liveTip)return;
     var start=Date.now();
     restoreLiveTip();liveVisible=visible;
     paintLiveTip();g.flip();recordDraw("wear",start);
@@ -1636,6 +1718,8 @@
     try{E.removeListener("kill",cleanup);}catch(e){}
   }
 
+  // Keep recording even when neither chart will request the service.
+  if(REST_MEASURE&&!REST_ORBIT&&!Bangle.orbitRest)initRest();
   layoutBodies();
   buildSunCache();
   buildLightingCache();
@@ -1647,8 +1731,10 @@
   Bangle.on("faceUp",onFaceUp);
   Bangle.on("twist",onTwist);
   Bangle.on("lcdPower",onLCD);
-  Bangle.on("charging",onRestChange);
-  Bangle.on("orbitWear",onWearChange);
+  if(REST_ORBIT&&REST_MEASURE){
+    Bangle.on("charging",onRestChange);
+    Bangle.on("orbitWear",onWearChange);
+  }
   E.on("kill",cleanup);
   try{Bangle.setLocked(false);}catch(e){}
   armMinute();
