@@ -2,7 +2,7 @@
 
 # tenkyu
 
-**tenkyu 0.136**
+**tenkyu 0.137**
 
 A clock app for Bangle.js 2 that lets you read the time, the phases of the Moon and related information from the relative positions of the Sun, Earth and Moon.
 
@@ -30,6 +30,7 @@ Using the built-in five-week calendar, you can select another date and display t
 
 ### tenkyu screen
 
+- Swipe left or right on today's dial to show rest history for ten seconds. Taps and the launcher button are ignored during the preview. An eclipse takes priority and cancels the preview.
 - **Single tap**: Open the five-week calendar.
 - **Double tap**: Open tenkyu settings.
 - **BTN**: Open the Bangle.js launcher.
@@ -45,7 +46,7 @@ The location display at the bottom-right changes according to the selected locat
 - Displays 35 days, Monday to Sunday, across five weeks.
 - Saturdays are blue, Sundays and public holidays are red, and today is green.
 - **Double-tap** a date to select it; the selected date blinks yellow.
-- **Rest graph** settings independently control recording (Measure), the dial overlay (Show on Orbit) and chart navigation (Rest page). Turning off recording preserves completed intervals.
+- **Rest graph** settings independently control recording (Measure), horizontal swipe access (Orbit swipe) and chart navigation (Rest page). Turning off recording preserves completed intervals.
 - **Single-tap** for today's rest chart, then tap again for the clock. The calendar selection is retained. Each panel shows 12 hours in five-minute bars. The chart uses the calendar auto-return time.
 - **Double-tap** outside the date cells to clear the selected date.
 - **Swipe up or down** to move backwards or forwards by five weeks.
@@ -242,7 +243,7 @@ onisY
 
 # tenkyu
 
-**tenkyu 0.136**
+**tenkyu 0.137**
 
 Bangle.js 2 用の、太陽・地球・月の位置関係から時刻、月の満ち欠け等を読み取る時計アプリです。
 
@@ -287,7 +288,8 @@ tenkyu は、現在時刻だけでなく、**「今、太陽・地球・月が�
 - 月曜日から日曜日まで、5週間分の35日を表示します。
 - 土曜日は青、日曜日・祝日は赤、今日は緑で表示します。
 - 日付を**2回タップ**すると、その日を選択し、黄色で点滅します。
-- 設定の **Rest graph** で、計測（Measure）、文字盤への表示（Show on Orbit）、安静ページへの遷移（Rest page）を個別に変更できます。計測を停止しても記録済みのデータは表示できます。Rest page がオフの場合、カレンダーから直接時計に戻ります。
+- 当日のOrbit画面では安静グラフを通常は表示しません。左右どちらかにスワイプすると10秒間表示し、再度横スワイプすると時間を延長します。その間はタップ・ダブルタップ・ボタンによる画面移動を停止します。日食中は表示できず、表示中に日食が始まるとグラフを消します。
+- 設定の **Rest graph** で、計測（Measure）、横スワイプの許可（Orbit swipe）、安静ページへの遷移（Rest page）を個別に変更できます。計測を停止しても記録済みのデータは表示できます。Rest page がオフの場合、カレンダーから直接時計に戻ります。
 - 安静ページがオンの場合、カレンダーを**1回タップ**すると当日の安静グラフを表示します。もう一度タップすると選択日を保持したまま時計に戻ります。自動復帰時間はカレンダーと共通です。
 - 上段が午前、下段が午後です。5分ごとの安静度（0〜2）を昼は緑、夜は黄色で示します。0は基線上の1点、非装着は白い2点、充電は赤（電池残量）、心拍測定失敗は上部の白点、欠測は空欄です。水色の目印は現在時刻です。
 - 日付欄以外を**2回タップ**すると、選択日を解除します。

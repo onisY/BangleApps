@@ -2,7 +2,7 @@
 (function(back){
   var Storage=require("Storage");
   // Read-only version display: title is not a selectable button.
-  var VERSION="0.136";
+  var VERSION="0.137";
   var REST_THRESHOLDS=[0.001,0.003,0.009,0.027,0.081,0.243,0.729];
   var REST_ACTIVITY_DEFAULTS=[0.1,3,60,200,500];
   // Bangle.js 2 has a 3-bit colour screen (8 actual dial colours).
@@ -135,7 +135,7 @@
     if(!isFinite(s.dateSize))s.dateSize=22;if(!isFinite(s.timeSize))s.timeSize=22;
     set("eclipseEnabled",s.eclipseEnabled===undefined?true:s.eclipseEnabled!==false);
     set("restEnabled",s.restEnabled!==false);
-    set("restOrbit",s.restOrbit===undefined?s.restEnabled:s.restOrbit!==false);
+    set("restOrbit",s.restOrbit!==false);
     set("restPage",s.restPage!==false);
     set("restBarHeight",Math.max(1,Math.min(14,isFinite(s.restBarHeight)?s.restBarHeight|0:10)));
     set("restThreshold",REST_THRESHOLDS[thresholdIndex(s.restThreshold===undefined?0.003:s.restThreshold)]);
@@ -925,7 +925,7 @@
   function restMenu(s){
     E.showMenu({"":{title:"Rest graph"},"< Back":main,
       "Measure":{value:s.restEnabled,onchange:function(v){s.restEnabled=!!v;applyRest(s);}},
-      "Show on Orbit":{value:s.restOrbit,onchange:function(v){s.restOrbit=!!v;write(CFG,s);}},
+      "Orbit swipe":{value:s.restOrbit,onchange:function(v){s.restOrbit=!!v;write(CFG,s);}},
       "Rest page":{value:s.restPage,onchange:function(v){s.restPage=!!v;write(CFG,s);}},
       "Eco sampling":{value:s.restEco,format:function(v){return v?"5 Hz":"Full";},
         onchange:function(v){s.restEco=!!v;applyRest(s);}},

@@ -1,4 +1,4 @@
-/* tenkyu 0.136 (orbit storage) */
+/* tenkyu 0.137 (orbit storage) */
 (function(){
   var W=g.getWidth(),H=g.getHeight();
   var Storage=require("Storage"),CFGFILE="orbit.json";
@@ -86,7 +86,7 @@
   var restSunDay=-1,restSunPolar=0;
   var midnightTimer, capturedDay, tipPixels=new Uint16Array(578),tipCount=0;
   var REST_MEASURE=cfg.restEnabled!==false;
-  var REST_ORBIT=cfg.restOrbit===undefined?REST_MEASURE:cfg.restOrbit!==false;
+  var REST_SWIPE=cfg.restOrbit!==false,restTimer,restVisible=false;
   var REST_PAGE=cfg.restPage!==false;
   var REST_MAX_HEIGHT=Math.max(1,Math.min(14,isFinite(cfg.restBarHeight)?cfg.restBarHeight|0:10));
   var restService,restRetry=false;
@@ -801,7 +801,7 @@
 
     /* Extend the zenith line into the lunar-orbit region. */
     // End the wide colored observer ray before the rest graph.
-    var zenEndR=REST_ORBIT?MOONORBIT-3:MOONORBIT+MOONR/2;
+    var zenEndR=restVisible?MOONORBIT-3:MOONORBIT+MOONR/2;
     var zen=Math.max(0,Math.round(zenEndR-rr));
     var zx=Math.round(px+ux*zen),zy=Math.round(py+uy*zen);
 
@@ -918,6 +918,7 @@
         ECLIPSE_UPDATE_MS=renderer.UPDATE_MS;
       }
       var active=eclipseDisplay.update(new Date(virtualNowMs()));
+      if(active&&restVisible)stopPreview();
       // Keep 5-minute checks far from eclipse; tighten to 1 minute near
       // the penumbral boundary, 30 seconds once the global eclipse starts.
       nextEclipseCheck=Date.now()+(active?30000:
@@ -1064,8 +1065,8 @@
   }
   // Diagnostic comparison is run on demand, never during routine redraw.
   function drawRest(sol){
-    if(!REST_ORBIT||selectedDayOffset!==0)return;
     restRetry=false;
+    if(!restVisible||eclipseActive||selectedDayOffset!==0)return;
     if(!restService)initRest();
     if(!restService){restRetry=true;return;}
     try{drawRestHistory(sol);}catch(e){restRetry=true;fault("rest",e);perf.restError=String(e);}
@@ -1203,7 +1204,7 @@
   var chargePatch,powerDraw;
   function rememberChargeBackground(sol,moon){
     chargePatch=undefined;
-    if(!REST_MEASURE||!REST_ORBIT||selectedDayOffset!==0||!Bangle.isCharging||!Bangle.isCharging())return;
+    if(!REST_MEASURE||!restVisible||selectedDayOffset!==0||!Bangle.isCharging||!Bangle.isCharging())return;
     if(!powerDraw){
       try{
         var source=Storage.read("orbit.power");
@@ -1495,7 +1496,7 @@
   }
 
   function onTouch(button,xy){
-    if(killed)return;
+    if(killed||restVisible)return;
     if(mode==="rest"){backToClock();return;}
     if(mode==="calendar"){
       if(calendar)calendar.touch(xy);
@@ -1523,8 +1524,30 @@
     }
   }
 
+  function stopPreview(){
+    clear(restTimer);restTimer=undefined;restVisible=false;
+    clear(restRedrawTimer);restRedrawTimer=undefined;
+    tipCount=0;liveVisible=false;liveTip=tipBackground=chargePatch=undefined;
+  }
+  function expirePreview(){
+    stopPreview();
+    if(!killed&&mode==="tenkyu")drawBase();
+  }
   function onSwipe(lr,ud){
     if(killed)return;
+    if(mode==="tenkyu"&&lr&&!ud){
+      clearTaps();
+      if(!REST_SWIPE||busy||eclipseActive||selectedDayOffset!==0||
+         (Bangle.isLCDOn&&!Bangle.isLCDOn()))return;
+      if(!restVisible){
+        restVisible=true;
+        drawBase();
+        if(!restVisible)return; // A fresh eclipse check can cancel the preview.
+      }
+      clear(restTimer);
+      restTimer=setTimeout(expirePreview,10000);
+      return;
+    }
     if(ud>0){clearTaps();try{saveFrame(true);}catch(e){perf.captureError=String(e);}return;}
     if(mode==="calendar"&&calendar)calendar.swipe(lr,ud);
   }
@@ -1540,6 +1563,7 @@
 
   function onLCD(on){
     if(!on){
+      stopPreview();
       noteLight(false);cancelProgressive(); // Don't spend CPU on layers while LCD is off.
       try{Bangle.setLocked(true);}catch(e){}
       clear(minuteTimer);minuteTimer=undefined;
@@ -1573,7 +1597,7 @@
   }
 
   function onButton(){
-    if(killed||mode==="transition")return;
+    if(killed||restVisible||mode==="transition")return;
     queueTransition("Launcher...",function(){
       cleanup();
       Bangle.showLauncher();
@@ -1583,7 +1607,7 @@
   // Restore a clipped region in the same layer order as the full frame.
   function updateRegion(sky){
     var now=Date.now(),bin=Math.floor(now/300000),start=now;
-    if(!frameSolar||!MOON_CACHE_DATA||busy||bin<lastBaseBucket||REST_ORBIT&&bin-lastBaseBucket>1){
+    if(!frameSolar||!MOON_CACHE_DATA||busy||bin<lastBaseBucket||restVisible&&bin-lastBaseBucket>1){
       drawBase("scheduled");return;
     }
     var sol=safeSolar(),dir=VIEW_SOUTH?1:-1,a=SUNANG+dir*sol.ha;
@@ -1653,14 +1677,14 @@
         armMinute(); // schedule before any allocation-heavy render
         try{
           var wasActive=eclipseActive;
-          if(ECLIPSE_ENABLED&&Date.now()>=nextEclipseCheck)eclipseActive=updateEclipse();
+          if(ECLIPSE_ENABLED&&(restVisible||Date.now()>=nextEclipseCheck))eclipseActive=updateEclipse();
           /* Rebuild Earth when shadow moves/disappears: no accumulated black trail.
              Far from eclipse, keep the original five-minute base refresh. */
           var skyDue=Math.floor(Date.now()/skyInterval)!==lastSkyBucket;
           if(restRetry||wasActive||eclipseActive||
              (safeSolar().el>=0)!==lastObserverDay)drawBase("scheduled");
-          else if(skyDue||REST_ORBIT&&Math.floor(Date.now()/300000)!==lastBaseBucket)updateRegion(skyDue);
-          else if(REST_MEASURE&&REST_ORBIT&&Bangle.isCharging&&Bangle.isCharging()){
+          else if(skyDue||restVisible&&Math.floor(Date.now()/300000)!==lastBaseBucket)updateRegion(skyDue);
+          else if(REST_MEASURE&&restVisible&&Bangle.isCharging&&Bangle.isCharging()){
             var chargeStart=Date.now();
             if(!drawChargeOnly()){
               drawTimeOnly();paintClockTips(false);g.flip();
@@ -1682,12 +1706,13 @@
   // A new live two-pixel marker (or its removal) is visible before the next bin.
   var restRedrawTimer;
   function onWearChange(visible){
-    if(killed||!REST_ORBIT||mode!=="tenkyu"||selectedDayOffset!==0||busy||!liveTip)return;
+    if(killed||!restVisible||mode!=="tenkyu"||selectedDayOffset!==0||busy||!liveTip)return;
     var start=Date.now();
     restoreLiveTip();liveVisible=visible;
     paintLiveTip();g.flip();recordDraw("wear",start);
   }
   function onRestChange(){
+    if(!restVisible)return;
     if(killed||mode!=="tenkyu"||selectedDayOffset!==0||restRedrawTimer!==undefined)return;
     function refresh(){
       restRedrawTimer=undefined;
@@ -1701,6 +1726,7 @@
 
   function cleanup(){
     if(killed)return;
+    stopPreview();
     noteLight(false);killed=true;clear(midnightTimer);clear(restRedrawTimer);chargePatch=undefined;powerDraw=undefined;
     clear(transitionTimer);transitionTimer=undefined;
     stopOrbitTimers();cancelProgressive();
@@ -1719,7 +1745,7 @@
   }
 
   // Keep recording even when neither chart will request the service.
-  if(REST_MEASURE&&!REST_ORBIT&&!Bangle.orbitRest)initRest();
+  if(REST_MEASURE&&!Bangle.orbitRest)initRest();
   layoutBodies();
   buildSunCache();
   buildLightingCache();
@@ -1731,7 +1757,7 @@
   Bangle.on("faceUp",onFaceUp);
   Bangle.on("twist",onTwist);
   Bangle.on("lcdPower",onLCD);
-  if(REST_ORBIT&&REST_MEASURE){
+  if(REST_SWIPE&&REST_MEASURE){
     Bangle.on("charging",onRestChange);
     Bangle.on("orbitWear",onWearChange);
   }
