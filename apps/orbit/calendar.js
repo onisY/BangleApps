@@ -662,7 +662,7 @@
       }
     }
     function stopAuto(){clearTimer(autoTimer);autoTimer=undefined;}
-    function armAuto(){stopAuto();if(!active||!cfg||!(cfg.timeout>=15))return;autoTimer=setTimeout(function(){autoTimer=undefined;returnToOrbit();},cfg.timeout*1000);}
+    function armAuto(){stopAuto();if(!active||!cfg||!(cfg.timeout>=15))return;autoTimer=setTimeout(function(){autoTimer=undefined;leaveCalendar();},cfg.timeout*1000);}
     function stop(){
       if(swipeTimer!==undefined){clearTimeout(swipeTimer);swipeTimer=undefined;}
       cancelHolidayBatch();stopEventBlink();stopBlink();stopAuto();
@@ -673,7 +673,7 @@
       cancelHolidayBatch();stopEventBlink();selected=undefined;clearTaps();
       stopBlink();stopAuto();today=midnight(new Date());pageStart=mondayOf(today);
     }
-    function returnToOrbit(){
+    function leaveCalendar(tapped){
       if(!active)return;
       var cb=onReturn,sel=selected?copyDate(selected):undefined;
       /* Remove the visible yellow selection before leaving the calendar.
@@ -682,7 +682,7 @@
       stopBlink();
       if(selectedIndex()>=0){redrawSelected();try{g.flip();}catch(e){}}
       stop();
-      if(cb)setTimeout(function(){cb(sel);},0);
+      if(cb)setTimeout(function(){cb(sel,tapped?cfg.timeout:0);},0);
     }
     function copyXY(xy){
       if(!xy||typeof xy.x!=="number"||typeof xy.y!=="number")return undefined;
@@ -774,7 +774,7 @@
              tap rather than pairing this late event into a false double. */
           clearTaps();
           report({calTap2Seen:1,calTap2Late:1,calDoubleDtMs:dt,singleOnly:1});
-          if(active)returnToOrbit();
+          if(active)leaveCalendar(true);
           return;
         }
 
@@ -786,7 +786,7 @@
             Math.round(getTime()*1000)-firstTapMs;
           firstTapMs=undefined;
           report({calTap2Seen:0,calSingleTimeout:1,singleOnly:1,singleWaitMs:waited});
-          if(active)returnToOrbit();
+          if(active)leaveCalendar(true);
         },TAP_WINDOW);
       }catch(e){
         report({selOK:0,selStage:"TOUCH",selErr:String(e),buzzMs:0});
