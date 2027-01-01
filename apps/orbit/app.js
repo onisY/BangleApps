@@ -1,4 +1,4 @@
-/* tenkyu 0.137 (orbit storage) */
+/* tenkyu 0.138 (orbit storage) */
 (function(){
   var W=g.getWidth(),H=g.getHeight();
   var Storage=require("Storage"),CFGFILE="orbit.json";
@@ -754,13 +754,40 @@
   }
 
 
+  function midnightAngle(sol){
+    var p=displayParts(frameTime),hour=p.h+p.mi/60+p.s/3600;
+    return SUNANG+(VIEW_SOUTH?1:-1)*(sol.ha-hour*Math.PI/12);
+  }
+
+  // Keep the same local midnight reference as the optional Roman numerals.
+  var hourLines=new Uint8Array(48);
+  function prepareHourLines(sol,include){
+    var base=midnightAngle(sol),ca=Math.cos(base),sa=Math.sin(base);
+    var cs=0.8660254037844386,ss=VIEW_SOUTH?0.5:-0.5;
+    for(var i=0;i<48;i+=4){
+      var x=Math.round(EARTHX+EARTHR*ca),y=Math.round(EARTHY+EARTHR*sa);
+      var u=Math.round(EARTHX+MOONORBIT*ca),v=Math.round(EARTHY+MOONORBIT*sa);
+      // A small solar-time drift can move a rounded endpoint by one pixel.
+      if(include&&(x!==hourLines[i]||y!==hourLines[i+1]||
+          u!==hourLines[i+2]||v!==hourLines[i+3])){
+        include(hourLines[i+2],hourLines[i+3],1);
+        include(u,v,1);
+      }
+      hourLines[i]=x;hourLines[i+1]=y;hourLines[i+2]=u;hourLines[i+3]=v;
+      var nc=ca*cs-sa*ss;sa=sa*cs+ca*ss;ca=nc;
+    }
+  }
+  function drawHourLines(){
+    if(!patchRect)g.setClipRect(0,24,W-1,H-1);
+    g.setColor(0x8410);
+    for(var i=0;i<48;i+=4)
+      g.drawLine(hourLines[i],hourLines[i+1],hourLines[i+2],hourLines[i+3]);
+    if(!patchRect)g.setClipRect(0,0,W-1,H-1);
+  }
+
   function drawOrbitHours(sol){
     if(!HOURENABLED)return;
-    /* A revolution is 24 hours. Anchor civil hours to the observer's
-       zenith line, including the selected time source and DST. */
-    var p=displayParts(frameTime);
-    var hour=p.h+p.mi/60+p.s/3600,dir=VIEW_SOUTH?1:-1;
-    var base=SUNANG+dir*(sol.ha-hour*Math.PI/12),radius=MOONORBIT+7;
+    var base=midnightAngle(sol),dir=VIEW_SOUTH?1:-1,radius=MOONORBIT+7;
     // Rotate one unit vector around the dial. For step=1 this replaces
     // 48 trigonometric calls with just 4 per full dial redraw.
     var da=dir*HOURSTEP*Math.PI/12,cs=Math.cos(da),ss=Math.sin(da);
@@ -1146,6 +1173,7 @@
     g.reset().setBgColor(BLACK).setColor(BLACK).clear();
     paintHeader();
     try{g.flip();}catch(e){}
+    sol=safeSolar();prepareHourLines(sol);drawHourLines();
     drawSun();
     g.setColor(0x8410).drawCircle(EARTHX,EARTHY,MOONORBIT);
     g.setColor(CYAN).drawCircle(EARTHX,EARTHY,EARTHR);
@@ -1158,7 +1186,6 @@
         stageStart=Date.now();
         if(step===0){
           if(!earthCacheReady){/* map now comes from fixed flash masks */earthCacheReady=true;}
-          sol=safeSolar();
           timed(perf.staged,"earth",function(){drawEarth(sol);});
         }else if(step===1){
           eclipseActive=updateEclipse();
@@ -1260,8 +1287,8 @@
     g.reset().setBgColor(BLACK).setColor(BLACK).clear();
     paintHeader();g.flip();
     eclipseActive=updateEclipse();
-    drawSun();
     var sol=safeSolar();
+    prepareHourLines(sol);drawHourLines();drawSun();
     timed(perf.full,"earth",function(){drawEarth(sol);});
     drawEclipse(sol); // Earth's shadow first.
     var moon=timed(perf.full,"moon",drawMoon);
@@ -1638,6 +1665,7 @@
         }
       }
       frameTime=virtualNowMs();lastSkyBucket=Math.floor(now/skyInterval);
+      prepareHourLines(sol,include);
     }
     earlyTime();
     chargePatch=undefined;
@@ -1654,7 +1682,7 @@
     var lm=loadMetrics();if(lm)lm[sky?"sky_patch":"rest_patch"]++;
     try{
       g.setClipRect(box[0],box[1],box[2],box[3]);
-      g.setColor(BLACK).fillRect(box[0],box[1],box[2],box[3]);drawSun();
+      g.setColor(BLACK).fillRect(box[0],box[1],box[2],box[3]);drawHourLines();drawSun();
       if(sky||hitsPatch(EARTHX,EARTHY,EARTHR+3))drawEarth(sky?sol:frameSolar);
       var moon=drawMoon(!sky);
       drawOrbitHours(sky?sol:frameSolar);drawObserver(sky?sol:frameSolar);
