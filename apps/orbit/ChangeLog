@@ -59,3 +59,4 @@ Pages rebuild after enabling Actions.
 0.135: Tap from calendar to today's AM/PM rest bar chart and again to return to the clock.
 0.136: Separate rest recording, Orbit overlay and rest page navigation. Keep saved history visible while paused.
 0.137: Show the Orbit rest overlay for ten seconds on horizontal swipes. Suppress navigation during the preview and hide it during eclipses.
+0.138: Draw twelve two-hour lines behind the Orbit dial from Earth to the lunar orbit.

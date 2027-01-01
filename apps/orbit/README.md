@@ -2,7 +2,9 @@
 
 # tenkyu
 
-**tenkyu 0.137**
+**tenkyu 0.138**
+
+Twelve background lines mark even hours from 00 to 22 between Earth and the lunar orbit, independently of Roman numerals.
 
 A clock app for Bangle.js 2 that lets you read the time, the phases of the Moon and related information from the relative positions of the Sun, Earth and Moon.
 
@@ -243,7 +245,9 @@ onisY
 
 # tenkyu
 
-**tenkyu 0.137**
+**tenkyu 0.138**
+
+Orbit画面では、0時から22時まで2時間おきに、地球の外周から月軌道まで12本の線を最背面に描きます。ローマ数字の表示設定にかかわらず表示します。
 
 Bangle.js 2 用の、太陽・地球・月の位置関係から時刻、月の満ち欠け等を読み取る時計アプリです。
 
