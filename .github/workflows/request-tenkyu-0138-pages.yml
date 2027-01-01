@@ -1,0 +1,21 @@
+name: Request tenkyu 0.138 Pages build
+on:
+  push:
+    branches: [publish/tenkyu-0.138]
+    paths: [.github/workflows/request-tenkyu-0138-pages.yml]
+permissions:
+  pages: write
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'onisY/BangleApps'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify master and request a Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(gh api repos/onisY/BangleApps/commits/master --jq .sha)" = 'eef1ad63c1e7a5f9c33c7e838f45dfddaa344c77'
+          gh api --method POST repos/onisY/BangleApps/pages/builds
