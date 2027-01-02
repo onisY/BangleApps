@@ -18,4 +18,4 @@ jobs:
         run: |
           set -eu
           test "$(gh api repos/onisY/BangleApps/commits/master --jq .sha)" = 'eef1ad63c1e7a5f9c33c7e838f45dfddaa344c77'
-          gh api --method POST repos/onisY/BangleApps/pages/builds
+          gh api --method POST repos/onisY/BangleApps/pages/builds --jq '.status'
