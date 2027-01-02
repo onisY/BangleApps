@@ -12,6 +12,7 @@ The release version is manually refreshed with regular intervals while the devel
 submitting code to this repository you confirm that you are happy with it being MIT licensed,
 and that it is not licensed in another way that would make this impossible.
 
+
 ## How does it work?
 
 * A list of apps is in `apps.json` (this is auto-generated from all the `apps/yourapp/metadata.json` using Jekyll or `bin/create_apps_json.sh`)
